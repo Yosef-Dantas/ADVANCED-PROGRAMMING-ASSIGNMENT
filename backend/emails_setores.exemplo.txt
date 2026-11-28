@@ -1,0 +1,5 @@
+# setor = um ou mais endereços separados por vírgula
+Produção = sst-producao@empresa.example
+Manutenção = sst-manutencao@empresa.example
+Expedição = sst-expedicao@empresa.example
+Almoxarifado = sst-almoxarifado@empresa.example

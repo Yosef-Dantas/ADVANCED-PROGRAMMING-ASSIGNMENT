@@ -1,0 +1,59 @@
+from dataclasses import dataclass
+from os import getenv, name
+from pathlib import Path
+import sys
+
+
+RAIZ = Path(__file__).resolve().parents[2]
+
+
+@dataclass(frozen=True)
+class ConfigEmail:
+    host: str
+    porta: int
+    remetente: str
+    destinatarios: Path
+    usuario: str | None = None
+    senha: str | None = None
+
+    @classmethod
+    def ambiente(cls):
+        host = getenv("MAILER_HOST")
+        if not host:
+            return None
+        usuario, senha = getenv("MAILER_USER"), getenv("MAILER_PASSWORD")
+        if bool(usuario) != bool(senha):
+            raise ValueError("Configure MAILER_USER e MAILER_PASSWORD juntos.")
+        remetente = getenv("MAILER_FROM")
+        if not remetente:
+            raise ValueError("Configure MAILER_FROM.")
+        return cls(host, int(getenv("MAILER_PORT", "465")), remetente,
+                   Path(getenv("VIGIA_EMAIL_SETORES", str(RAIZ / "backend/emails_setores.txt"))),
+                   usuario, senha)
+
+
+@dataclass(frozen=True)
+class Config:
+    dados: Path
+    python: str
+    script: Path
+    pesos: Path
+    device: str = "cpu"
+    origem: str | None = None
+    limite_bytes: int = 150 * 1024 * 1024
+    limite_fila: int = 8
+    tempo_inferencia: int = 20 * 60
+    email: ConfigEmail | None = None
+
+    @classmethod
+    def ambiente(cls):
+        venv = RAIZ / "ia" / ".venv" / ("Scripts/python.exe" if name == "nt" else "bin/python")
+        return cls(
+            dados=Path(getenv("VIGIA_DADOS", str(RAIZ / "backend/dados"))).resolve(),
+            python=getenv("VIGIA_PYTHON", str(venv) if venv.is_file() else sys.executable),
+            script=Path(getenv("VIGIA_SCRIPT", str(RAIZ / "ia/inferencia/analisar_video.py"))).resolve(),
+            pesos=Path(getenv("VIGIA_PESOS", str(RAIZ / "ia/modelos/vigia_epi_v2_best.pt"))).resolve(),
+            device=getenv("VIGIA_DEVICE", "cpu"),
+            origem=getenv("VIGIA_ORIGEM"),
+            email=ConfigEmail.ambiente(),
+        )
