@@ -1,21 +1,109 @@
-"""Gera um relatório JSON de possíveis ausências em janelas de 10 segundos."""
+"""Analisa ausências de EPI e, opcionalmente, associa trabalhadores cadastrados."""
 
 import argparse
 from collections import Counter
 import json
 import math
+from os import getenv
 from pathlib import Path
+import sqlite3
+import sys
+
 
 JANELA_SEGUNDOS = 10
-AUSENCIAS = {"sem_mascara", "sem_oculos", "sem_colete", "sem_luva"}
+# Máscara e luva foram desativadas para a apresentação.
+AUSENCIAS = {"sem_oculos", "sem_colete"}
+RAIZ = Path(__file__).resolve().parents[2]
 
 
-def analisar(video, modelo, amostras_por_segundo, limiar, device):
+def carregar_biometria(banco, chave, modelo, device):
+    sys.path.insert(0, str(RAIZ / "backend"))
+    from app.biometria import CofreBiometrico, ReconhecedorFacial
+
+    cofre = CofreBiometrico(chave)
+    with sqlite3.connect(banco) as db:
+        linhas = db.execute(
+            "SELECT id, nome, email, embeddings FROM trabalhadores WHERE ativo = 1 ORDER BY id"
+        ).fetchall()
+    galeria = [
+        {"id": identificador, "nome": nome, "email": email,
+         "embeddings": cofre.decifrar(embeddings)}
+        for identificador, nome, email, embeddings in linhas
+    ]
+    return (ReconhecedorFacial(modelo, device), galeria) if galeria else (None, [])
+
+
+def centro(caixa):
+    return ((caixa[0] + caixa[2]) / 2, (caixa[1] + caixa[3]) / 2)
+
+
+def contem(caixa, ponto):
+    return caixa[0] <= ponto[0] <= caixa[2] and caixa[1] <= ponto[1] <= caixa[3]
+
+
+def associar_rostos(rostos, pessoas):
+    for rosto in rostos:
+        ponto = centro(rosto["caixa"])
+        candidatas = [pessoa for pessoa in pessoas if contem(pessoa["caixa"], ponto)]
+        rosto["pessoa"] = min(
+            candidatas,
+            key=lambda item: (item["caixa"][2] - item["caixa"][0])
+                             * (item["caixa"][3] - item["caixa"][1]),
+            default=None,
+        )
+
+
+def identidade_do_sinal(classe, caixa, rostos, pessoas):
+    if not rostos:
+        return None
+    ponto = centro(caixa)
+    if classe == "sem_colete":
+        candidatas = [pessoa for pessoa in pessoas if contem(pessoa["caixa"], ponto)]
+        if not candidatas:
+            return None
+        pessoa = min(candidatas, key=lambda item: (
+            (item["caixa"][2] - item["caixa"][0]) * (item["caixa"][3] - item["caixa"][1])
+        ))
+        return max(
+            (rosto for rosto in rostos if rosto.get("pessoa") is pessoa and rosto.get("identidade")),
+            key=lambda item: item["identidade"]["similaridade"], default=None,
+        )
+
+    # A caixa de sem_oculos deve se sobrepor ou estar próxima do rosto.
+    candidatos = []
+    for rosto in rostos:
+        if not rosto.get("identidade"):
+            continue
+        face = rosto["caixa"]
+        face_centro = centro(face)
+        largura = max(face[2] - face[0], 1)
+        altura = max(face[3] - face[1], 1)
+        distancia = ((ponto[0] - face_centro[0]) / largura) ** 2 + (
+            (ponto[1] - face_centro[1]) / altura
+        ) ** 2
+        if contem(caixa, face_centro) or contem(face, ponto) or distancia <= 2.25:
+            candidatos.append((distancia, rosto))
+    return min(candidatos, key=lambda item: item[0], default=(None, None))[1]
+
+
+def analisar(video, modelo, amostras_por_segundo, limiar, device,
+             reconhecedor=None, galeria=None, limiar_facial=0.48, margem_facial=0.05):
     import av
 
-    indices = [int(indice) for indice, nome in modelo.names.items() if nome in AUSENCIAS]
-    if len(indices) != len(AUSENCIAS):
-        raise ValueError("O checkpoint deve conter as quatro classes sem_* geradas por preparar.py.")
+    nomes = dict(modelo.names)
+    indices_ausencias = [int(indice) for indice, nome in nomes.items() if nome in AUSENCIAS]
+    if len(indices_ausencias) != len(AUSENCIAS):
+        faltantes = sorted(AUSENCIAS.difference(nomes.values()))
+        raise ValueError(f"Checkpoint sem as classes configuradas: {', '.join(faltantes)}.")
+    indice_pessoa = next((int(indice) for indice, nome in nomes.items() if nome == "pessoa"), None)
+    if reconhecedor and indice_pessoa is None:
+        raise ValueError("O reconhecimento facial exige a classe pessoa no checkpoint.")
+    indices = indices_ausencias + ([indice_pessoa] if indice_pessoa is not None else [])
+    identificar = None
+    if reconhecedor:
+        sys.path.insert(0, str(RAIZ / "backend"))
+        from app.biometria import identificar
+
     janelas = {}
     inicio = None
     ultimo_tempo = 0.0
@@ -43,19 +131,47 @@ def analisar(video, modelo, amostras_por_segundo, limiar, device):
                                         {"quadros_analisados": 0, "indicadores": {}})
             janela["quadros_analisados"] += 1
             imagem = quadro.to_ndarray(format="bgr24")
-            resultado = modelo.predict(imagem, classes=indices, conf=limiar, device=device, verbose=False)[0]
-            melhores = {}
+            resultado = modelo.predict(
+                imagem, classes=indices, conf=limiar, device=device, verbose=False
+            )[0]
+            ausencias, pessoas = [], []
             for caixa in resultado.boxes:
-                nome = modelo.names[int(caixa.cls.item())]
-                confianca = float(caixa.conf.item())
-                if nome not in melhores or confianca > melhores[nome][0]:
-                    melhores[nome] = (confianca, caixa.xyxy[0].tolist())
-            for nome, (confianca, coordenadas) in melhores.items():
-                indicador = janela["indicadores"].setdefault(nome, {"quadros_com_sinal": 0})
+                nome = nomes[int(caixa.cls.item())]
+                dados = {
+                    "classe": nome, "confianca": float(caixa.conf.item()),
+                    "caixa": caixa.xyxy[0].tolist(),
+                }
+                (pessoas if nome == "pessoa" else ausencias).append(dados)
+            if not ausencias:
+                continue
+
+            rostos = reconhecedor.observar(imagem) if reconhecedor else []
+            if rostos:
+                associar_rostos(rostos, pessoas)
+                for rosto in rostos:
+                    rosto["identidade"] = identificar(
+                        rosto["embedding"], galeria, limiar_facial, margem_facial
+                    )
+
+            for ausencia in ausencias:
+                rosto = identidade_do_sinal(ausencia["classe"], ausencia["caixa"], rostos, pessoas)
+                identidade = rosto.get("identidade") if rosto else None
+                chave = (ausencia["classe"], identidade["id"] if identidade else "desconhecido")
+                indicador = janela["indicadores"].setdefault(
+                    chave, {"classe": ausencia["classe"], "quadros_com_sinal": 0}
+                )
                 indicador["quadros_com_sinal"] += 1
-                if confianca > indicador.get("confianca", -1):
-                    indicador.update(confianca=confianca, instante_segundos=round(tempo, 3),
-                                     caixa_xyxy=[round(valor) for valor in coordenadas])
+                if ausencia["confianca"] > indicador.get("confianca", -1):
+                    indicador.update(
+                        confianca=ausencia["confianca"], instante_segundos=round(tempo, 3),
+                        caixa_xyxy=[round(valor) for valor in ausencia["caixa"]],
+                    )
+                if identidade and identidade["similaridade"] > indicador.get("similaridade_facial", -1):
+                    indicador.update(
+                        trabalhador_id=identidade["id"], trabalhador_nome=identidade["nome"],
+                        trabalhador_email=identidade["email"],
+                        similaridade_facial=identidade["similaridade"],
+                    )
 
     if inicio is None:
         raise ValueError("O vídeo não contém quadros decodificáveis.")
@@ -64,10 +180,10 @@ def analisar(video, modelo, amostras_por_segundo, limiar, device):
     for indice in range(math.ceil(duracao / JANELA_SEGUNDOS)):
         janela = janelas.get(indice, {"quadros_analisados": 0, "indicadores": {}})
         indicadores = []
-        for nome, sinal in sorted(janela["indicadores"].items()):
+        for _, sinal in sorted(janela["indicadores"].items()):
             if sinal["quadros_com_sinal"] >= 2:
-                indicadores.append({"classe": nome, **sinal})
-                totais[nome] += 1
+                indicadores.append(sinal)
+                totais[sinal["classe"]] += 1
         saida.append({
             "inicio_segundos": indice * JANELA_SEGUNDOS,
             "fim_segundos": round(min((indice + 1) * JANELA_SEGUNDOS, duracao), 3),
@@ -86,6 +202,10 @@ def main():
     cli.add_argument("--device", choices=("0", "cpu"), default="0")
     cli.add_argument("--amostras-por-segundo", type=int, default=2)
     cli.add_argument("--confianca", type=float, default=0.4)
+    cli.add_argument("--banco-biometrico", type=Path)
+    cli.add_argument("--modelo-facial", default="buffalo_l")
+    cli.add_argument("--limiar-facial", type=float, default=0.48)
+    cli.add_argument("--margem-facial", type=float, default=0.05)
     args = cli.parse_args()
     if not args.pesos.is_file() or not args.video.is_file():
         cli.error("Informe um vídeo local e o checkpoint treinado best.pt.")
@@ -97,9 +217,20 @@ def main():
     import av
     from ultralytics import YOLO
 
+    reconhecedor, galeria = None, []
     try:
-        relatorio = analisar(args.video, YOLO(str(args.pesos.resolve())),
-                             args.amostras_por_segundo, args.confianca, args.device)
+        if args.banco_biometrico:
+            chave = getenv("VIGIA_BIOMETRIA_CHAVE")
+            if not chave:
+                raise ValueError("VIGIA_BIOMETRIA_CHAVE é obrigatória para usar a galeria facial.")
+            reconhecedor, galeria = carregar_biometria(
+                args.banco_biometrico, chave, args.modelo_facial, args.device
+            )
+        relatorio = analisar(
+            args.video, YOLO(str(args.pesos.resolve())), args.amostras_por_segundo,
+            args.confianca, args.device, reconhecedor, galeria,
+            args.limiar_facial, args.margem_facial,
+        )
         args.saida.parent.mkdir(parents=True, exist_ok=True)
         with args.saida.open("x", encoding="utf-8") as arquivo:
             json.dump(relatorio, arquivo, indent=2, ensure_ascii=False)

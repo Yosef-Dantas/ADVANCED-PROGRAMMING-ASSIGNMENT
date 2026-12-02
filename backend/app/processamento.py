@@ -23,9 +23,20 @@ def inferir(config: Config, video: Path, saida: Path):
             raise FileNotFoundError("Script da IA ou checkpoint V2 ausente")
         ambiente = dict(environ, YOLO_CONFIG_DIR=str(yolo_config),
                         PYTHONDONTWRITEBYTECODE="1", YOLO_AUTOINSTALL="false")
+        comando = [
+            config.python, str(config.script), str(video), "--pesos", str(config.pesos),
+            "--saida", str(saida), "--device", config.device,
+        ]
+        if config.biometria:
+            ambiente["VIGIA_BIOMETRIA_CHAVE"] = config.biometria.chave
+            comando.extend([
+                "--banco-biometrico", str(config.dados / "vigia.sqlite"),
+                "--modelo-facial", config.biometria.modelo,
+                "--limiar-facial", str(config.biometria.limiar),
+                "--margem-facial", str(config.biometria.margem),
+            ])
         subprocess.run(
-            [config.python, str(config.script), str(video), "--pesos", str(config.pesos),
-             "--saida", str(saida), "--device", config.device],
+            comando,
             cwd=RAIZ, env=ambiente, check=True, capture_output=True, timeout=config.tempo_inferencia,
         )
         if saida.stat().st_size > 8 * 1024 * 1024:

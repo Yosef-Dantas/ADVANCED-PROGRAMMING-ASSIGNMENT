@@ -22,8 +22,8 @@ ia/.venv/Scripts/python.exe -c "import torch; print(torch.cuda.is_available())"
 Analise um vídeo local com o checkpoint final:
 
 ```powershell
-ia/.venv/Scripts/python.exe ia/inferencia/analisar_video.py "C:/videos/exemplo.mp4" `
-  --pesos ia/modelos/vigia_epi_v2_best.pt `
+ia/.venv/Scripts/python.exe backend/ia/inferencia/analisar_video.py "C:/videos/exemplo.mp4" `
+  --pesos backend/ia/modelos/vigia_epi_v2_best.pt `
   --saida ia/resultados/relatorio.json `
   --confianca 0.40
 ```
@@ -42,7 +42,7 @@ persistentes de `sem_mascara`, `sem_oculos`, `sem_colete` e `sem_luva`.
 - mAP50-95: 0,575
 - SHA-256: `34FDD95ECC14348CF6A210115EF16EB0555807546784683620F500554DCC6440`
 
-Checkpoint: `ia/modelos/vigia_epi_v2_best.pt`.
+Checkpoint: `backend/ia/modelos/vigia_epi_v2_best.pt`.
 
 Essas métricas são do conjunto de teste do dataset. Vídeos reais podem ter
 resultados diferentes por iluminação, resolução, distância, oclusões e tipos de

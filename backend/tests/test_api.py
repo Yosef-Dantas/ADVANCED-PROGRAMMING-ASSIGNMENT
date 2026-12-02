@@ -1,4 +1,5 @@
 from dataclasses import replace
+from uuid import uuid4
 from threading import Event
 from time import monotonic, sleep
 from urllib.parse import quote
@@ -9,10 +10,11 @@ from sqlmodel import Session
 from app.banco import abrir_banco
 from app.configuracao import Config
 from app.main import criar_app
-from app.modelos import Analise
+from app.modelos import Analise, PapelAcesso, SessaoAcesso, Trabalhador
+from app.usuarios import hash_token
 
 
-def teste_config(tmp_path):
+def config_teste(tmp_path):
     return replace(Config.ambiente(), dados=tmp_path, limite_bytes=16, limite_fila=1)
 
 
@@ -30,6 +32,25 @@ def previsao(_config, video, _saida):
     }
 
 
+def autenticar(cliente):
+    token = f"teste-{uuid4()}"
+    with Session(cliente.app.state.engine) as banco:
+        usuario = Trabalhador(
+            id=str(uuid4()), nome="Admin Teste", email=f"{uuid4()}@example.com",
+            embeddings="", consentimento_em="2026-01-01T00:00:00.000Z",
+            criado_em="2026-01-01T00:00:00.000Z", ativo=True, acesso_sistema=True,
+            papel=PapelAcesso.administrador.value,
+        )
+        banco.add(usuario)
+        banco.commit()
+        banco.add(SessaoAcesso(
+            token_hash=hash_token(token), trabalhador_id=usuario.id,
+            criado_em="2026-01-01T00:00:00.000Z", expira_em="2099-01-01T00:00:00.000Z",
+        ))
+        banco.commit()
+    cliente.headers.update({"Authorization": f"Bearer {token}"})
+
+
 def esperar(cliente, caminho, status):
     limite = monotonic() + 5
     while monotonic() < limite:
@@ -41,7 +62,7 @@ def esperar(cliente, caminho, status):
 
 
 def test_relatorio_fila_painel_revisao_e_persistencia(tmp_path):
-    config = teste_config(tmp_path)
+    config = config_teste(tmp_path)
     iniciar = Event()
 
     def analisar(*args):
@@ -49,6 +70,7 @@ def test_relatorio_fila_painel_revisao_e_persistencia(tmp_path):
         return previsao(*args)
 
     with TestClient(criar_app(config, analisar)) as cliente:
+        autenticar(cliente)
         parametros = {"arquivo": "gravacao.mp4", "setor": "Produção",
                       "local": "Linha 1", "gravado_em": "2026-11-20"}
 
@@ -69,6 +91,7 @@ def test_relatorio_fila_painel_revisao_e_persistencia(tmp_path):
             esperar(cliente, caminho, "processando")
             assert enviar(b"video", "video/mp4").status_code == 429
             assert cliente.get(f"{caminho}/relatorio").status_code == 409
+            assert cliente.delete(caminho).status_code == 409
         finally:
             iniciar.set()
         esperar(cliente, caminho, "concluida")
@@ -76,6 +99,9 @@ def test_relatorio_fila_painel_revisao_e_persistencia(tmp_path):
         assert relatorio.status_code == 200, relatorio.text
         assert relatorio.headers["content-disposition"].startswith("attachment")
         assert relatorio.json()["relatorio"]["video"] == "gravacao.mp4"
+        video = cliente.get(f"{caminho}/arquivo")
+        assert video.status_code == 200 and video.content == b"video"
+        assert "gravacao.mp4" in video.headers["content-disposition"]
         assert cliente.get("/api/analises").json()["total"] == 1
 
         sinais = cliente.get("/api/ocorrencias?classe=sem_luva").json()
@@ -93,11 +119,25 @@ def test_relatorio_fila_painel_revisao_e_persistencia(tmp_path):
         assert cliente.get(novembro).json()["total_de_sinais"] == 0
 
     with TestClient(criar_app(config, analisar)) as cliente:
+        autenticar(cliente)
         assert cliente.get(detalhe).json()["status"] == "falso_positivo"
+        assert cliente.patch(caminho, json={}).status_code == 422
+        atualizada = cliente.patch(caminho, json={
+            "arquivo": "demonstracao.mp4", "setor": "Laboratório",
+            "local": "Bancada 2", "gravado_em": "2026-11-21",
+        })
+        assert atualizada.status_code == 200, atualizada.text
+        assert atualizada.json()["arquivo"] == "demonstracao.mp4"
+        assert atualizada.json()["setor"] == "Laboratório"
+        assert atualizada.json()["gravado_em"] == "2026-11-21"
+        assert cliente.delete(caminho).status_code == 204
+        assert cliente.get(caminho).status_code == 404
+        assert cliente.get(detalhe).status_code == 404
+        assert cliente.get(f"{caminho}/arquivo").status_code == 404
 
 
 def test_recupera_analise_interrompida(tmp_path):
-    config = teste_config(tmp_path)
+    config = config_teste(tmp_path)
     engine = abrir_banco(tmp_path / "vigia.sqlite")
     identificador = "dc2fd28c-e946-482e-957a-7480746c5b4f"
     with Session(engine) as banco:
@@ -108,4 +148,5 @@ def test_recupera_analise_interrompida(tmp_path):
     (tmp_path / "videos").mkdir()
     (tmp_path / "videos" / f"{identificador}.mp4").write_bytes(b"video")
     with TestClient(criar_app(config, previsao)) as cliente:
+        autenticar(cliente)
         esperar(cliente, f"/api/analises/{identificador}", "concluida")

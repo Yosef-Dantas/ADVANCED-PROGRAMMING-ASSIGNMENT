@@ -3,7 +3,7 @@
 import json
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func
 from sqlmodel import select
 
@@ -12,8 +12,9 @@ from .dependencias import DB, Limite, Pagina, Periodo, paginar
 from .modelos import (
     Analise, ClasseAusencia, EstadoOcorrencia, Ocorrencia, OcorrenciaPublica, PaginaPublica, Revisao,
 )
+from .usuarios import usuario_ativo
 
-router = APIRouter(tags=["Ocorrências"])
+router = APIRouter(tags=["Ocorrências"], dependencies=[Depends(usuario_ativo)])
 
 def ocorrencia_publica(item, analise):
     dados = item.model_dump(exclude={"caixa"})

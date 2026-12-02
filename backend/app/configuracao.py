@@ -33,6 +33,25 @@ class ConfigEmail:
 
 
 @dataclass(frozen=True)
+class ConfigBiometria:
+    chave: str
+    modelo: str = "buffalo_l"
+    limiar: float = 0.48
+    margem: float = 0.05
+
+    @classmethod
+    def ambiente(cls):
+        chave = getenv("VIGIA_BIOMETRIA_CHAVE")
+        if not chave:
+            return None
+        limiar = float(getenv("VIGIA_FACE_LIMIAR", "0.48"))
+        margem = float(getenv("VIGIA_FACE_MARGEM", "0.05"))
+        if not 0 < limiar <= 1 or not 0 <= margem < 1:
+            raise ValueError("Configure limites faciais entre 0 e 1.")
+        return cls(chave, getenv("VIGIA_FACE_MODELO", "buffalo_l"), limiar, margem)
+
+
+@dataclass(frozen=True)
 class Config:
     dados: Path
     python: str
@@ -44,6 +63,7 @@ class Config:
     limite_fila: int = 8
     tempo_inferencia: int = 20 * 60
     email: ConfigEmail | None = None
+    biometria: ConfigBiometria | None = None
 
     @classmethod
     def ambiente(cls):
@@ -51,9 +71,14 @@ class Config:
         return cls(
             dados=Path(getenv("VIGIA_DADOS", str(RAIZ / "backend/dados"))).resolve(),
             python=getenv("VIGIA_PYTHON", str(venv) if venv.is_file() else sys.executable),
-            script=Path(getenv("VIGIA_SCRIPT", str(RAIZ / "ia/inferencia/analisar_video.py"))).resolve(),
-            pesos=Path(getenv("VIGIA_PESOS", str(RAIZ / "ia/modelos/vigia_epi_v2_best.pt"))).resolve(),
+            script=Path(getenv(
+                "VIGIA_SCRIPT", str(RAIZ / "backend/ia/inferencia/analisar_video.py"),
+            )).resolve(),
+            pesos=Path(getenv(
+                "VIGIA_PESOS", str(RAIZ / "backend/ia/modelos/vigia_epi_v2_best.pt"),
+            )).resolve(),
             device=getenv("VIGIA_DEVICE", "cpu"),
             origem=getenv("VIGIA_ORIGEM"),
             email=ConfigEmail.ambiente(),
+            biometria=ConfigBiometria.ambiente(),
         )

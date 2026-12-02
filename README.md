@@ -1,13 +1,22 @@
 # Vigia EPI
 
-Inspeção de EPIs em vídeos gravados para o trabalho de Programação Avançada. O backend recebe o vídeo, enfileira a inferência YOLO e registra as possíveis ausências por janelas de 10 segundos. Com SMTP configurado, o setor recebe um alerta com a evidência.
+Inspeção de EPIs em vídeos gravados para o trabalho de Programação Avançada. O backend recebe o vídeo, enfileira a inferência YOLO e registra as possíveis ausências por janelas de 10 segundos. Com SMTP configurado, o setor recebe um alerta com a evidência. Opcionalmente, trabalhadores consentidos podem cadastrar referências faciais para receber um aviso individual quando forem reconhecidos em uma ocorrência.
 
 | Pasta | Responsabilidade |
 |---|---|
 | `backend/app/` | API FastAPI, modelos SQLModel, SQLite, fila e notificações |
 | `backend/tests/` | Testes da API, do banco e de e-mail |
-| `ia/treinamento/` | Preparação do dataset, treinamento e avaliação |
-| `ia/inferencia/` | Análise de vídeo com o checkpoint YOLO V2 |
+| `frontend/` | React + Vite, autenticação, CRUDs, upload, gráfico e gestão facial |
+| `backend/ia/treinamento/` | Preparação do dataset, treinamento e avaliação |
+| `backend/ia/inferencia/` | Análise de vídeo com o checkpoint YOLO V2 |
+
+Os CRUDs completos do backend são `trabalhadores` e `analises/vídeos`. O vínculo
+1:N é `Análise -> Ocorrências`. Consulte [FRONTEND.md](FRONTEND.md) para executar
+a interface React + Vite e conferir os contratos usados pelo frontend.
+
+O acesso facial demonstrativo usa sessões opacas persistentes até revogação. Ele é
+habilitado individualmente por `acesso_sistema=true`; revogar o acesso encerra as
+sessões abertas e a foto de login não é salva.
 
 ## Executar no Windows
 
@@ -15,7 +24,7 @@ Na raiz do repositório, use o PowerShell:
 
 ```powershell
 python -m venv ia/.venv
-& .\ia\.venv\Scripts\python.exe -m pip install -r ia/requirements.txt -r backend/requirements.txt
+& .\ia\.venv\Scripts\python.exe -m pip install -r ia/requirements.txt -r backend/requirements-biometria.txt
 & .\ia\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 3001
 ```
 

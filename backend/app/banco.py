@@ -50,11 +50,15 @@ def concluir(db, analise: Analise, relatorio: Relatorio, notificar=False):
     for janela in relatorio.janelas:
         for sinal in janela.possiveis_ausencias:
             nome = sinal.classe.value
+            trabalhador = sinal.trabalhador_id or "desconhecido"
             db.add(Ocorrencia(
-                id=f"{analise.id}:{janela.inicio_segundos}:{nome}", analise_id=analise.id,
+                id=f"{analise.id}:{janela.inicio_segundos}:{nome}:{trabalhador}", analise_id=analise.id,
                 classe=nome, instante=sinal.instante_segundos, inicio=janela.inicio_segundos,
                 fim=janela.fim_segundos, confianca=sinal.confianca,
                 caixa=json.dumps(sinal.caixa_xyxy), quadros=sinal.quadros_com_sinal,
+                trabalhador_id=sinal.trabalhador_id, trabalhador_nome=sinal.trabalhador_nome,
+                trabalhador_email=sinal.trabalhador_email,
+                similaridade_facial=sinal.similaridade_facial,
             ))
     analise.relatorio = relatorio.model_dump_json()
     analise.status = EstadoAnalise.concluida.value

@@ -43,7 +43,7 @@ def test_migracao_preserva_dados(tmp_path):
         engine = abrir_banco(caminho)
         try:
             with engine.connect() as db:
-                assert db.exec_driver_sql("PRAGMA user_version").scalar_one() == 2
+                assert db.exec_driver_sql("PRAGMA user_version").scalar_one() == len(REVISOES)
                 assert db.exec_driver_sql("SELECT setor FROM analises").scalar_one() == "QA"
                 assert db.exec_driver_sql("SELECT count(*) FROM notificacoes_email").scalar_one() == 0
         finally:
@@ -74,7 +74,9 @@ def test_email_por_setor_anexa_jpeg_e_evitar_reenvio(tmp_path):
             db.add(item)
             db.commit()
             sinal = {"classe": "sem_luva", "quadros_com_sinal": 2, "confianca": .92,
-                     "instante_segundos": .5, "caixa_xyxy": [5, 5, 25, 25]}
+                     "instante_segundos": .5, "caixa_xyxy": [5, 5, 25, 25],
+                     "trabalhador_id": "ana", "trabalhador_nome": "Ana",
+                     "trabalhador_email": "ana@example.invalid", "similaridade_facial": .81}
             relatorio = Relatorio.model_validate({
                 "video": "qa.mp4", "duracao_segundos": 2,
                 "janelas_com_sinal_por_classe": {"sem_luva": 1},
@@ -89,8 +91,11 @@ def test_email_por_setor_anexa_jpeg_e_evitar_reenvio(tmp_path):
 
         assert enviar_proxima(engine, tmp_path, config, transporte)
         assert not enviar_proxima(engine, tmp_path, config, transporte)
-        email, = mensagens
+        assert len(mensagens) == 2
+        email, trabalhador = mensagens
         assert email["To"].addresses[0].addr_spec == "qa@example.invalid"
+        assert trabalhador["To"].addresses[0].addr_spec == "ana@example.invalid"
+        assert not list(trabalhador.iter_attachments())
         anexo, = email.iter_attachments()
         assert anexo.get_filename() == "sem_luva.jpg"
         assert anexo.get_payload(decode=True).startswith(b"\xff\xd8")

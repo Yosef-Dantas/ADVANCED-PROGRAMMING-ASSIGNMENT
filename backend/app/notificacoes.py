@@ -130,6 +130,51 @@ def montar_email(remetente, item, destinatarios, video, extrair=capturar):
     return email
 
 
+def montar_email_trabalhador(remetente, item, nome, endereco, sinais):
+    email = EmailMessage()
+    email["From"] = remetente
+    email["To"] = Address(display_name=nome, addr_spec=endereco)
+    email["Subject"] = "[Vigia EPI] Verifique seu equipamento de proteção"
+    lista = "\n".join(
+        f"- {NOMES[sinal.classe.value]}: {sinal.instante_segundos:.3f} s do vídeo; "
+        f"confiança {sinal.confianca:.0%}"
+        for sinal in sinais
+    )
+    email.set_content(
+        f"Olá, {nome}.\n\n"
+        "A análise automática sinalizou uma possível ausência de EPI associada a você. "
+        "Confira o equipamento antes de continuar a atividade.\n\n"
+        f"Local: {item.local}\nData da gravação: {item.gravado_em or 'não informada'}\n"
+        f"Análise: {item.id}\n\n{lista}\n\n"
+        "Este aviso é automático e deve ser confirmado por uma pessoa responsável."
+    )
+    return email
+
+
+def emails_dos_trabalhadores(remetente, item):
+    relatorio = Relatorio.model_validate_json(item.relatorio)
+    grupos = {}
+    for janela in relatorio.janelas:
+        for sinal in janela.possiveis_ausencias:
+            if not sinal.trabalhador_id or not sinal.trabalhador_email:
+                continue
+            grupo = grupos.setdefault(
+                sinal.trabalhador_id,
+                {"nome": sinal.trabalhador_nome or "Trabalhador",
+                 "email": sinal.trabalhador_email, "sinais": {}},
+            )
+            classe = sinal.classe.value
+            anterior = grupo["sinais"].get(classe)
+            if anterior is None or sinal.confianca > anterior.confianca:
+                grupo["sinais"][classe] = sinal
+    return [
+        montar_email_trabalhador(
+            remetente, item, grupo["nome"], grupo["email"], grupo["sinais"].values()
+        )
+        for grupo in grupos.values()
+    ]
+
+
 def enviar_smtp(config, mensagem):
     smtp = SMTP_SSL(config.host, config.porta, context=create_default_context(), timeout=20)
     try:
@@ -158,17 +203,23 @@ def enviar_proxima(engine, dados, config, transportar=enviar_smtp):
             return False
         item = db.get(Analise, tarefa.analise_id)
         try:
-            destinatarios = emails_do_setor(config.destinatarios, item.setor)
-            if not destinatarios:
-                tarefa.estado = "sem_destinatario"
-                tarefa.motivo = "Setor ausente no arquivo de destinatários."
-            else:
+            destinatarios = (
+                emails_do_setor(config.destinatarios, item.setor)
+                if config.destinatarios.is_file() else []
+            )
+            mensagens = emails_dos_trabalhadores(config.remetente, item)
+            if destinatarios:
                 video = dados / "videos" / (item.id + item.extensao)
-                mensagem = montar_email(config.remetente, item, destinatarios, video)
+                mensagens.insert(0, montar_email(config.remetente, item, destinatarios, video))
+            if not mensagens:
+                tarefa.estado = "sem_destinatario"
+                tarefa.motivo = "Setor sem destinatário e nenhum trabalhador reconhecido."
+            else:
                 tarefa.estado = "enviando"
                 tarefa.atualizado_em = agora()
                 db.commit()
-                parcial = transportar(config, mensagem)
+                resultados = [transportar(config, mensagem) for mensagem in mensagens]
+                parcial = any(resultados)
                 tarefa.estado = "parcial" if parcial else "enviada"
                 tarefa.motivo = "SMTP recusou ao menos um destinatário." if parcial else None
         except Exception as erro:

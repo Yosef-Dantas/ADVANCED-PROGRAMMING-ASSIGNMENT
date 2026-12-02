@@ -26,14 +26,47 @@ REVISOES = (
         )""",
         "CREATE INDEX IF NOT EXISTS idx_notificacoes_pendentes ON notificacoes_email(estado, atualizado_em, analise_id)",
     ),
+    (
+        """CREATE TABLE IF NOT EXISTS trabalhadores (
+            id TEXT PRIMARY KEY NOT NULL, nome TEXT NOT NULL, email TEXT NOT NULL UNIQUE,
+            embeddings TEXT NOT NULL, consentimento_em TEXT NOT NULL, criado_em TEXT NOT NULL,
+            ativo INTEGER NOT NULL DEFAULT 1
+        )""",
+        "ALTER TABLE ocorrencias ADD COLUMN trabalhador_id TEXT",
+        "ALTER TABLE ocorrencias ADD COLUMN trabalhador_nome TEXT",
+        "ALTER TABLE ocorrencias ADD COLUMN trabalhador_email TEXT",
+        "ALTER TABLE ocorrencias ADD COLUMN similaridade_facial REAL",
+        "CREATE INDEX IF NOT EXISTS idx_trabalhadores_email ON trabalhadores(email)",
+        "CREATE INDEX IF NOT EXISTS idx_ocorrencias_trabalhador ON ocorrencias(trabalhador_id)",
+    ),
+    (),  # revisão reservada: o CRUD experimental de câmeras foi removido
+    (
+        "ALTER TABLE trabalhadores ADD COLUMN acesso_sistema INTEGER NOT NULL DEFAULT 0",
+        """CREATE TABLE IF NOT EXISTS sessoes_acesso (
+            token_hash TEXT PRIMARY KEY NOT NULL,
+            trabalhador_id TEXT NOT NULL REFERENCES trabalhadores(id),
+            criado_em TEXT NOT NULL, expira_em TEXT NOT NULL,
+            revogada INTEGER NOT NULL DEFAULT 0
+        )""",
+        "CREATE INDEX IF NOT EXISTS idx_sessoes_trabalhador ON sessoes_acesso(trabalhador_id)",
+    ),
+    (
+        "ALTER TABLE trabalhadores ADD COLUMN papel TEXT NOT NULL DEFAULT 'trabalhador'",
+        "ALTER TABLE trabalhadores ADD COLUMN senha_hash TEXT",
+    ),
 )
 
 COLUNAS = {
     "analises": {"id", "arquivo", "extensao", "setor", "local", "gravado_em", "criado_em",
                  "atualizado_em", "status", "erro", "relatorio"},
     "ocorrencias": {"id", "analise_id", "classe", "instante", "inicio", "fim", "confianca",
-                    "caixa", "quadros", "status", "observacao", "revisado_em"},
+                    "caixa", "quadros", "status", "observacao", "revisado_em",
+                    "trabalhador_id", "trabalhador_nome", "trabalhador_email",
+                    "similaridade_facial"},
     "notificacoes_email": {"analise_id", "estado", "atualizado_em", "motivo"},
+    "trabalhadores": {"id", "nome", "email", "embeddings", "consentimento_em", "criado_em",
+                      "ativo", "acesso_sistema", "papel", "senha_hash"},
+    "sessoes_acesso": {"token_hash", "trabalhador_id", "criado_em", "expira_em", "revogada"},
 }
 
 

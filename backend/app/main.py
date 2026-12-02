@@ -2,22 +2,25 @@
 
 from contextlib import asynccontextmanager
 import json
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import analises, indicadores, ocorrencias
+from . import analises, autenticacao, indicadores, ocorrencias, trabalhadores
 from .banco import abrir_banco, recuperar_fila
+from .biometria import CofreBiometrico, ReconhecedorFacial
 from .configuracao import Config
 from .notificacoes import recuperar_envios
 from .processamento import Processador, inferir
 
 
-def criar_app(config: Config | None = None, analisar=inferir):
+def criar_app(config: Config | None = None, analisar=inferir, reconhecedor=None):
     config = config or Config.ambiente()
 
     @asynccontextmanager
@@ -30,6 +33,13 @@ def criar_app(config: Config | None = None, analisar=inferir):
             app.state.engine = engine
             app.state.config = config
             app.state.uploads = 0
+            app.state.cofre_biometrico = (
+                CofreBiometrico(config.biometria.chave) if config.biometria else None
+            )
+            app.state.reconhecedor = (
+                reconhecedor or ReconhecedorFacial(config.biometria.modelo, config.device)
+                if config.biometria else None
+            )
             worker = Processador(engine, config, analisar)
             app.state.worker = worker
             worker.iniciar()
@@ -56,8 +66,10 @@ def criar_app(config: Config | None = None, analisar=inferir):
 
     if config.origem:
         api.add_middleware(
-            CORSMiddleware, allow_origins=[config.origem], allow_methods=["GET", "POST", "PATCH"],
-            allow_headers=["Content-Type"], expose_headers=["Location", "Content-Disposition"],
+            CORSMiddleware, allow_origins=[config.origem],
+            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+            allow_headers=["Content-Type", "Authorization"],
+            expose_headers=["Location", "Content-Disposition"],
         )
 
     @api.get("/api/saude")
@@ -67,6 +79,13 @@ def criar_app(config: Config | None = None, analisar=inferir):
     api.include_router(analises.router)
     api.include_router(ocorrencias.router)
     api.include_router(indicadores.router)
+    api.include_router(trabalhadores.router)
+    api.include_router(autenticacao.router)
+    frontend = config.dados.parent.parent / "frontend" / "dist"
+    if not frontend.is_dir():
+        frontend = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+    if frontend.is_dir():
+        api.mount("/", StaticFiles(directory=frontend, html=True), name="frontend")
     return api
 
 

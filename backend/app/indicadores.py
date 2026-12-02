@@ -1,13 +1,14 @@
 """Indicadores agregados por período."""
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from sqlalchemy import func
 from sqlmodel import select
 
 from .dependencias import DB, DIA, Periodo
 from .modelos import Analise, EstadoOcorrencia, IndicadoresPublicos, Ocorrencia
+from .usuarios import usuario_ativo
 
-router = APIRouter(tags=["Indicadores"])
+router = APIRouter(tags=["Indicadores"], dependencies=[Depends(usuario_ativo)])
 
 @router.get("/api/indicadores", response_model=IndicadoresPublicos)
 def indicadores(db: DB, condicoes: Periodo):
