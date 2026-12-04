@@ -1,0 +1,7 @@
+/.venv/
+/dados/
+/resultados/
+**/__pycache__/
+*.onnx
+/modelos/*
+!/modelos/vigia_epi_v2_best.pt

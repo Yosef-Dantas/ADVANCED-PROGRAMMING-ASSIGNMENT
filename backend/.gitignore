@@ -1,0 +1,6 @@
+/dados/
+/.venv/
+/.env
+/emails_setores.txt
+**/__pycache__/
+/.pytest_cache/

@@ -1,0 +1,10 @@
+ia/.venv/
+backend/dados/
+backend/.pytest_cache/
+backend/.ruff_cache/
+backend/emails_setores.txt
+**/__pycache__/
+*.py[cod]
+.env
+frontend/node_modules/
+frontend/dist/
