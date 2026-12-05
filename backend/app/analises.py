@@ -13,16 +13,39 @@ from starlette.concurrency import run_in_threadpool
 from .banco import agora
 from .dependencias import DB, Limite, Pagina, Periodo, paginar
 from .modelos import (
-    Analise, AnaliseAtualizacao, AnalisePublica, ErroPublico, EstadoAnalise,
+    Analise, AnaliseAtualizacao, AnalisePublica, ErroPublico, EstadoAnalise, EstadoOcorrencia,
     NotificacaoEmail, NotificacaoPublica, Ocorrencia, PaginaPublica, Relatorio,
     RelatorioPublico,
 )
 from .usuarios import usuario_ativo
 
 router = APIRouter(tags=["Análises"], dependencies=[Depends(usuario_ativo)])
-VIDEOS = {"video/mp4": ".mp4", "video/quicktime": ".mov", "video/webm": ".webm"}
-def publica(item):
-    return AnalisePublica.model_validate(item, from_attributes=True)
+VIDEOS = {"video/mp4": ".mp4", "video/x-matroska": ".mkv", "video/quicktime": ".mov",
+          "video/x-msvideo": ".avi", "video/webm": ".webm"}
+# Tipos alternativos que navegadores e sistemas costumam enviar para MKV e AVI.
+ALIASES = {"video/matroska": ".mkv", "video/avi": ".avi", "video/msvideo": ".avi"}
+HORA = r"^([01]\d|2[0-3]):[0-5]\d$"
+def resumos(db, ids):
+    """Total de ocorrências (sem falsos positivos) e EPIs ausentes por análise."""
+    if not ids:
+        return {}
+    linhas = db.exec(select(Ocorrencia.analise_id, Ocorrencia.classe, func.count()).where(
+        Ocorrencia.analise_id.in_(ids), Ocorrencia.status != EstadoOcorrencia.falso_positivo.value,
+    ).group_by(Ocorrencia.analise_id, Ocorrencia.classe))
+    resumo = {}
+    for analise_id, classe, total in linhas:
+        item = resumo.setdefault(analise_id, {"total": 0, "classes": []})
+        item["total"] += total
+        item["classes"].append(classe)
+    return resumo
+
+
+def publica(item, resumo=None):
+    dados = AnalisePublica.model_validate(item, from_attributes=True)
+    if resumo:
+        dados = dados.model_copy(update={"total_ocorrencias": resumo["total"],
+                                         "epis_ausentes": sorted(resumo["classes"])})
+    return dados
 
 
 def texto(valor):
@@ -61,11 +84,13 @@ async def enviar(
     setor: Annotated[str, Query(min_length=1, max_length=100)],
     local: Annotated[str, Query(min_length=1, max_length=150)],
     gravado_em: date | None = None,
+    gravado_hora: Annotated[str | None, Query(pattern=HORA)] = None,
 ):
     config = request.app.state.config
-    extensao = VIDEOS.get(request.headers.get("content-type", "").split(";")[0].strip().lower())
+    tipo = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    extensao = VIDEOS.get(tipo) or ALIASES.get(tipo)
     if not extensao:
-        raise HTTPException(415, "Envie MP4, MOV ou WebM no corpo da requisição.")
+        raise HTTPException(415, "Envie MP4, MKV, MOV, AVI ou WebM no corpo da requisição.")
     tamanho = request.headers.get("content-length")
     if tamanho and tamanho.isdecimal() and int(tamanho) > config.limite_bytes:
         raise HTTPException(413, "Vídeo acima do limite.")
@@ -86,7 +111,7 @@ async def enviar(
             item = Analise(
                 id=identificador, arquivo=arquivo, extensao=extensao,
                 setor=setor_final, local=local_final,
-                gravado_em=gravado_em.isoformat() if gravado_em else None,
+                gravado_em=gravado_em.isoformat() if gravado_em else None, gravado_hora=gravado_hora,
                 criado_em=instante, atualizado_em=instante,
             )
             db.add(item)
@@ -105,7 +130,10 @@ async def enviar(
 def analises(db: DB, condicoes: Periodo, pagina: Pagina = 1, limite: Limite = 20):
     consulta = select(Analise).where(*condicoes).order_by(Analise.criado_em.desc(), Analise.id)
     total = select(func.count()).select_from(Analise).where(*condicoes)
-    return paginar(db, consulta, total, pagina, limite, publica)
+    resposta = paginar(db, consulta, total, pagina, limite, lambda item: item)
+    resumo = resumos(db, [item.id for item in resposta["itens"]])
+    resposta["itens"] = [publica(item, resumo.get(item.id)) for item in resposta["itens"]]
+    return resposta
 
 def obter_analise(db, identificador):
     item = db.get(Analise, str(identificador))
@@ -115,7 +143,8 @@ def obter_analise(db, identificador):
 
 @router.get("/api/analises/{identificador}", response_model=AnalisePublica)
 def analise(identificador: UUID, db: DB):
-    return publica(obter_analise(db, identificador))
+    item = obter_analise(db, identificador)
+    return publica(item, resumos(db, [item.id]).get(item.id))
 
 
 @router.patch("/api/analises/{identificador}", response_model=AnalisePublica)
@@ -136,7 +165,7 @@ def atualizar(identificador: UUID, dados: AnaliseAtualizacao, db: DB):
     db.add(item)
     db.commit()
     db.refresh(item)
-    return publica(item)
+    return publica(item, resumos(db, [item.id]).get(item.id))
 
 
 @router.delete("/api/analises/{identificador}", status_code=204)
@@ -179,4 +208,4 @@ def relatorio(identificador: UUID, db: DB, response: Response, baixar: bool = Fa
         raise HTTPException(409, "Relatório indisponível para este status.")
     if baixar:
         response.headers["Content-Disposition"] = f'attachment; filename="relatorio-{identificador}.json"'
-    return RelatorioPublico(**publica(item).model_dump(), relatorio=Relatorio.model_validate_json(item.relatorio))
+    return RelatorioPublico(**publica(item, resumos(db, [item.id]).get(item.id)).model_dump(), relatorio=Relatorio.model_validate_json(item.relatorio))

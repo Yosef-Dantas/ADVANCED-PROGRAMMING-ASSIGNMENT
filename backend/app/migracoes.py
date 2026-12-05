@@ -54,15 +54,22 @@ REVISOES = (
         "ALTER TABLE trabalhadores ADD COLUMN papel TEXT NOT NULL DEFAULT 'trabalhador'",
         "ALTER TABLE trabalhadores ADD COLUMN senha_hash TEXT",
     ),
+    (
+        # Horário da gravação e número sequencial do caso (os casos antigos seguem a ordem de inserção).
+        "ALTER TABLE analises ADD COLUMN gravado_hora TEXT",
+        "ALTER TABLE ocorrencias ADD COLUMN numero INTEGER",
+        "UPDATE ocorrencias SET numero = rowid WHERE numero IS NULL",
+        "CREATE INDEX IF NOT EXISTS idx_ocorrencias_numero ON ocorrencias(numero)",
+    ),
 )
 
 COLUNAS = {
-    "analises": {"id", "arquivo", "extensao", "setor", "local", "gravado_em", "criado_em",
-                 "atualizado_em", "status", "erro", "relatorio"},
+    "analises": {"id", "arquivo", "extensao", "setor", "local", "gravado_em", "gravado_hora",
+                 "criado_em", "atualizado_em", "status", "erro", "relatorio"},
     "ocorrencias": {"id", "analise_id", "classe", "instante", "inicio", "fim", "confianca",
                     "caixa", "quadros", "status", "observacao", "revisado_em",
                     "trabalhador_id", "trabalhador_nome", "trabalhador_email",
-                    "similaridade_facial"},
+                    "similaridade_facial", "numero"},
     "notificacoes_email": {"analise_id", "estado", "atualizado_em", "motivo"},
     "trabalhadores": {"id", "nome", "email", "embeddings", "consentimento_em", "criado_em",
                       "ativo", "acesso_sistema", "papel", "senha_hash"},

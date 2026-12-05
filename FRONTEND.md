@@ -52,3 +52,13 @@ npm run build
 ```
 
 Os arquivos gerados ficam em `frontend/dist/`.
+
+
+## Novidades da API (usadas pelo front)
+- `POST /api/analises` aceita MP4, MKV, MOV, AVI e WebM (tipos `video/x-matroska`, `video/x-msvideo`, `video/quicktime`, `video/mp4`, `video/webm`) e o parâmetro `gravado_hora` (`HH:MM`).
+- `AnalisePublica` traz `gravado_hora`, `total_ocorrencias` e `epis_ausentes` (sem falsos positivos).
+- `OcorrenciaPublica` traz `numero` (Caso N°, sequencial) e `gravado_hora`; `GET /api/ocorrencias` aceita `hora_inicio` e `hora_fim` (`HH:MM`) e ordena do caso mais recente para o mais antigo.
+- Migração de banco nº 7: colunas `analises.gravado_hora` e `ocorrencias.numero` (casos antigos recebem número pela ordem de inserção).
+- `OcorrenciaPublica.notificado` (e-mail de alerta da análise enviado: `enviada` ou `parcial`); `GET /api/ocorrencias?notificacao=notificado|em_aberto` filtra por esse estado.
+- `GET /api/indicadores` traz `analises_em_aberto`: análises com ocorrências (sem falsos positivos) cujo alerta ainda não foi enviado.
+- O front aceita `#ocorrencias?periodo=1m|7d|3m|1a`, `?notificacao=...` e `?classe=...` para abrir a lista já filtrada.

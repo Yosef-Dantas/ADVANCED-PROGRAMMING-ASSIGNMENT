@@ -69,7 +69,10 @@ export const api = {
   async enviarAnalise(video, dados) {
     const query = new URLSearchParams({ arquivo: video.name, setor: dados.setor, local: dados.local });
     if (dados.gravado_em) query.set("gravado_em", dados.gravado_em);
-    return request(`/analises?${query}`, { method: "POST", headers: { "Content-Type": video.type }, body: video });
+    if (dados.gravado_hora) query.set("gravado_hora", dados.gravado_hora);
+    const tipos = { mp4: "video/mp4", mkv: "video/x-matroska", mov: "video/quicktime", avi: "video/x-msvideo", webm: "video/webm" };
+    const tipo = tipos[video.name.split(".").pop().toLowerCase()] || video.type;
+    return request(`/analises?${query}`, { method: "POST", headers: { "Content-Type": tipo }, body: video });
   },
   atualizarAnalise: (id, dados) => request(`/analises/${id}`, json("PATCH", dados)),
   excluirAnalise: (id) => request(`/analises/${id}`, { method: "DELETE" }),

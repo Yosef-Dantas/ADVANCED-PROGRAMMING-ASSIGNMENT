@@ -68,6 +68,7 @@ class Analise(SQLModel, table=True):
     setor: str
     local: str
     gravado_em: str | None = None
+    gravado_hora: str | None = None
     criado_em: str
     atualizado_em: str
     status: str = EstadoAnalise.pendente.value
@@ -96,6 +97,7 @@ class Ocorrencia(SQLModel, table=True):
     trabalhador_nome: str | None = None
     trabalhador_email: str | None = None
     similaridade_facial: float | None = None
+    numero: int | None = None
     analise: Analise | None = Relationship(back_populates="ocorrencias")
 
 
@@ -120,10 +122,13 @@ class AnalisePublica(BaseModel):
     setor: str
     local: str
     gravado_em: str | None
+    gravado_hora: str | None = None
     criado_em: str
     atualizado_em: str
     status: EstadoAnalise
     erro: str | None
+    total_ocorrencias: int = 0
+    epis_ausentes: list[ClasseAusencia] = []
 
 
 class Sinal(BaseModel):
@@ -197,6 +202,9 @@ class OcorrenciaPublica(BaseModel):
     local: str
     arquivo: str
     gravado_em: str | None
+    gravado_hora: str | None = None
+    numero: int | None = None
+    notificado: bool = False
     trabalhador_id: str | None
     trabalhador_nome: str | None
     similaridade_facial: float | None
@@ -237,6 +245,7 @@ class AnaliseAtualizacao(BaseModel):
     setor: str | None = SchemaField(default=None, min_length=2, max_length=100)
     local: str | None = SchemaField(default=None, min_length=2, max_length=150)
     gravado_em: str | None = SchemaField(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    gravado_hora: str | None = SchemaField(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
 
     @model_validator(mode="after")
     def pelo_menos_um_campo(self):
@@ -303,6 +312,7 @@ class IndicadoresPublicos(BaseModel):
     por_setor: list[TotalPorChave]
     por_dia: list[TotalPorChave]
     analises_por_status: list[TotalPorEstado]
+    analises_em_aberto: int = 0
 
 
 class ErroPublico(BaseModel):

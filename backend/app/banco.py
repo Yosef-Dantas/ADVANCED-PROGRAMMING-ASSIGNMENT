@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 import json
 
-from sqlalchemy import URL, event
+from sqlalchemy import URL, event, func
 from sqlmodel import Session, create_engine, select
 
 from .migracoes import migrar
@@ -47,10 +47,12 @@ def recuperar_fila(engine):
 
 def concluir(db, analise: Analise, relatorio: Relatorio, notificar=False):
     relatorio.video = analise.arquivo
+    numero = db.exec(select(func.max(Ocorrencia.numero))).one() or 0
     for janela in relatorio.janelas:
         for sinal in janela.possiveis_ausencias:
             nome = sinal.classe.value
             trabalhador = sinal.trabalhador_id or "desconhecido"
+            numero += 1
             db.add(Ocorrencia(
                 id=f"{analise.id}:{janela.inicio_segundos}:{nome}:{trabalhador}", analise_id=analise.id,
                 classe=nome, instante=sinal.instante_segundos, inicio=janela.inicio_segundos,
@@ -58,7 +60,7 @@ def concluir(db, analise: Analise, relatorio: Relatorio, notificar=False):
                 caixa=json.dumps(sinal.caixa_xyxy), quadros=sinal.quadros_com_sinal,
                 trabalhador_id=sinal.trabalhador_id, trabalhador_nome=sinal.trabalhador_nome,
                 trabalhador_email=sinal.trabalhador_email,
-                similaridade_facial=sinal.similaridade_facial,
+                similaridade_facial=sinal.similaridade_facial, numero=numero,
             ))
     analise.relatorio = relatorio.model_dump_json()
     analise.status = EstadoAnalise.concluida.value
