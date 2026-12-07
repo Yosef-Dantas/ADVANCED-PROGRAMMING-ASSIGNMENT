@@ -82,6 +82,7 @@ export const api = {
   async evidenciaOcorrencia(id) {
     const response = await fetch(`${API}/ocorrencias/${encodeURIComponent(id)}/evidencia`, {
       headers: { Authorization: `Bearer ${sessao.token()}` },
+      cache: "no-store",
     });
     if (!response.ok) throw new Error(await respostaErro(response));
     return URL.createObjectURL(await response.blob());

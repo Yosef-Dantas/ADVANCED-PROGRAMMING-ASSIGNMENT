@@ -185,16 +185,17 @@
 @media(prefers-reduced-motion:reduce){.analysis-name-link::before{transition:none}}
 
 /* ===== Ocorrências: painel estável, controles invertidos e hover do filtro ===== */
+.content-occurrences{height:calc(100vh - 56px);overflow:hidden;display:flex;flex-direction:column}.content-occurrences .page-head{flex:none;margin-bottom:0}.content-occurrences .occurrences-card{flex:1;height:auto;min-height:0;overflow:hidden}
 .occurrences-card{height:760px;min-height:760px;display:flex;flex-direction:column;overflow:visible}
 .occurrences-card .table-wrap{flex:1;min-height:300px;overflow:auto}
 .evidence-button{border:1px solid color-mix(in srgb,var(--primary) 55%,var(--border));background:color-mix(in srgb,var(--primary) 10%,var(--card));color:var(--warning);border-radius:8px;padding:7px 11px;font-size:11px;font-weight:800;cursor:pointer;transition:background .18s,transform .18s,box-shadow .18s}.evidence-button:hover:not(:disabled){background:color-mix(in srgb,var(--primary) 22%,var(--card));transform:translateY(-1px);box-shadow:0 5px 12px rgba(0,0,0,.12)}.evidence-button:disabled{opacity:.65;cursor:wait}.evidence-modal{display:grid;gap:16px}.evidence-modal img{display:block;width:100%;max-height:68vh;object-fit:contain;border:1px solid var(--border);border-radius:10px;background:#09090b}.evidence-modal>div{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center}.evidence-modal span,.evidence-modal small{color:var(--muted)}
-.modal.modal-wide{width:min(980px,100%)}.evidence-gallery{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;max-height:72vh;overflow-y:auto;padding-right:4px}.evidence-gallery .evidence-modal{align-content:start;padding:12px;border:1px solid var(--border);border-radius:12px;background:var(--soft)}.evidence-gallery .evidence-modal img{height:min(38vh,360px)}@media(max-width:760px){.evidence-gallery{grid-template-columns:1fr}}
+.modal.modal-wide{width:min(980px,100%);display:flex;flex-direction:column;max-height:90vh;overflow:hidden}.modal-wide .modal-head,.modal-wide .evidence-context{flex:none}.evidence-gallery{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;flex:1;min-height:0;overflow-y:auto;padding-right:4px}.evidence-gallery .evidence-modal{align-content:start;padding:12px;border:1px solid var(--border);border-radius:12px;background:var(--soft)}.evidence-gallery .evidence-modal img{height:min(38vh,360px)}@media(max-width:760px){.evidence-gallery{grid-template-columns:1fr}}
 .occurrence-total{flex:none;min-width:150px;text-align:right;white-space:nowrap}
 .button.funil{isolation:isolate;overflow:visible}
 .button.funil::before{content:"";position:absolute;inset:0;z-index:-1;border-radius:8px;background:var(--primary-hover);transform:scaleX(0);transform-origin:left center;transition:transform .55s cubic-bezier(.22,.61,.36,1)}
 .button.funil:hover{background:var(--card);border-color:var(--primary);color:#18181b}
 .button.funil:hover::before,.button.funil:focus-visible::before{transform:scaleX(1)}
-@media(max-width:760px){.occurrences-card{height:auto;min-height:650px}.hist-head{flex-direction:column;align-items:stretch}.hist-acoes{order:1}.occurrence-total{order:2;text-align:left}.occurrences-card .table-wrap{min-height:420px}}
+@media(max-width:760px){.content-occurrences{height:auto;overflow:visible;display:block}.occurrences-card{height:auto;min-height:650px}.hist-head{flex-direction:column;align-items:stretch}.hist-acoes{order:1}.occurrence-total{order:2;text-align:left}.occurrences-card .table-wrap{min-height:420px}}
 @media(prefers-reduced-motion:reduce){.button.funil::before{transition:none}}
 
 /* O nome continua sendo o único link, mas seu hover destaca o registro inteiro. */
@@ -374,6 +375,9 @@
 @media(max-width:1180px){.person-row{grid-template-columns:48px minmax(0,1fr) 150px}.role-chip{width:150px}.person-acoes{grid-column:2/-1;grid-template-columns:repeat(2,minmax(150px,180px));justify-content:start}.person-acoes .btn-suave{width:100%}}
 @media(max-width:760px){.person-row{grid-template-columns:48px minmax(0,1fr)}.role-chip{grid-column:2;justify-self:start}.person-acoes{grid-column:1/-1;grid-template-columns:1fr;justify-content:stretch}.person-acoes .btn-suave{width:100%}.people-stats .stat{min-height:104px}.people-stats .stat strong{font-size:38px}}
 @media(prefers-reduced-motion:reduce){.table-action::before,.occurrences-table tbody tr>td{transition:none}}
+
+/* O realce das linhas do histórico avança do topo para a base. */
+.occurrences-table tbody tr:not(.empty-table-row)>td{background-image:linear-gradient(to bottom,color-mix(in srgb,var(--primary) 8%,var(--card)),color-mix(in srgb,var(--primary) 8%,var(--card)));background-position:top}
 
 /* ===== Filtros de Ocorrências: quatro campos ===== */
 .filtro-painel{grid-template-columns:repeat(4,minmax(0,1fr))}

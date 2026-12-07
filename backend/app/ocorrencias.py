@@ -123,7 +123,14 @@ def evidencia(identificador: str, request: Request, db: DB):
     caminho = (request.app.state.config.dados / item.evidencia).resolve()
     if not caminho.is_relative_to(raiz) or not caminho.is_file():
         raise HTTPException(404, "O arquivo da evidência visual não foi encontrado.")
-    return FileResponse(caminho, media_type="image/jpeg", filename=f"ocorrencia-{item.numero}.jpg")
+    return FileResponse(
+        caminho, media_type="image/jpeg", filename=f"ocorrencia-{item.numero}.jpg",
+        headers={
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+            "Pragma": "no-cache",
+            "Expires": "0",
+        },
+    )
 
 @router.patch("/api/ocorrencias/{identificador}", response_model=OcorrenciaPublica)
 def revisar(identificador: str, revisao: Revisao, db: DB):

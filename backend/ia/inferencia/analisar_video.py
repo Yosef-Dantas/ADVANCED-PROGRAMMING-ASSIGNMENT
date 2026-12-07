@@ -9,14 +9,15 @@ from pathlib import Path
 import sqlite3
 import sys
 
-
 JANELA_SEGUNDOS = 10
 # Máscara permanece fora do escopo da apresentação. A V5 unificada cobre
 # óculos, colete, luvas, capacete, pessoa e os rótulos positivos de EPI.
 AUSENCIAS = {"sem_oculos", "sem_colete", "sem_luva", "sem_capacete"}
 AUSENCIAS_PRINCIPAIS = AUSENCIAS - {"sem_capacete"}
 PRESENTES_PRINCIPAIS = {
-    "oculos": "sem_oculos", "colete": "sem_colete", "luva": "sem_luva",
+    "oculos": "sem_oculos",
+    "colete": "sem_colete",
+    "luva": "sem_luva",
 }
 ROTULOS_AUXILIARES = {
     "person without safety goggles": "sem_oculos",
@@ -30,12 +31,7 @@ ROTULOS_PRESENTES = {
     "safety gloves": "sem_luva",
     "safety helmet": "sem_capacete",
 }
-# Limiar conservador do checkpoint calibrado. As pontuações continuam sendo
-# usadas internamente, mas não são exibidas na interface nem nas evidências.
 LIMIARES_CALIBRADOS = {
-    # Valores validados nas seis gravações de CFTV de 06/12/2026. Luvas usam
-    # um limiar próprio porque ocupam uma área pequena e sofrem mais com o
-    # ângulo aberto da câmera.
     "sem_oculos": 0.70,
     "sem_colete": 0.70,
     "sem_luva": 0.56,
@@ -45,7 +41,6 @@ RAIZ = Path(__file__).resolve().parents[2]
 
 
 def classe_auxiliar(rotulo):
-    """Normaliza tanto o modelo calibrado quanto o modelo aberto anterior."""
     if rotulo in AUSENCIAS:
         return rotulo
     return ROTULOS_AUXILIARES.get(rotulo) or ROTULOS_PRESENTES.get(rotulo)
@@ -61,8 +56,12 @@ def carregar_biometria(banco, chave, modelo, device, reconhecedor=None):
             "SELECT id, nome, email, embeddings FROM trabalhadores WHERE ativo = 1 ORDER BY id"
         ).fetchall()
     galeria = [
-        {"id": identificador, "nome": nome, "email": email,
-         "embeddings": cofre.decifrar(embeddings)}
+        {
+            "id": identificador,
+            "nome": nome,
+            "email": email,
+            "embeddings": cofre.decifrar(embeddings),
+        }
         for identificador, nome, email, embeddings in linhas
     ]
     if not galeria:
@@ -78,17 +77,31 @@ def contem(caixa, ponto):
     return caixa[0] <= ponto[0] <= caixa[2] and caixa[1] <= ponto[1] <= caixa[3]
 
 
-def confirmado_presente(ausencia, presentes):
-    """Bloqueia uma ausência aberta quando o EPI aparece na mesma pessoa."""
-    return any(
-        presente["classe"] == ausencia["classe"]
-        and contem(ausencia["caixa"], centro(presente["caixa"]))
-        for presente in presentes
+def pessoa_do_sinal(caixa, pessoas):
+    ponto = centro(caixa)
+    candidatas = [pessoa for pessoa in pessoas if contem(pessoa["caixa"], ponto)]
+    return min(
+        candidatas,
+        key=lambda item: (item["caixa"][2] - item["caixa"][0])
+        * (item["caixa"][3] - item["caixa"][1]),
+        default=None,
     )
 
 
+def confirmado_presente(ausencia, presentes, pessoas=()):
+    pessoa_ausencia = pessoa_do_sinal(ausencia["caixa"], pessoas)
+    for presente in presentes:
+        if presente["classe"] != ausencia["classe"]:
+            continue
+        if contem(ausencia["caixa"], centro(presente["caixa"])):
+            return True
+        pessoa_presente = pessoa_do_sinal(presente["caixa"], pessoas)
+        if pessoa_ausencia is not None and pessoa_presente is pessoa_ausencia:
+            return True
+    return False
+
+
 def regiao_ausencia(classe, caixa):
-    """Converte a caixa da pessoa na região visual do EPI sinalizado."""
     x1, y1, x2, y2 = caixa
     altura = y2 - y1
     if classe == "sem_capacete":
@@ -100,6 +113,28 @@ def regiao_ausencia(classe, caixa):
     return caixa
 
 
+def minimo_persistencia(quadros_analisados):
+    """Exige um sinal estável em 40% da janela, com ao menos dois quadros."""
+    return max(2, math.ceil(quadros_analisados * 0.40))
+
+
+def pessoa_sintetica(ausencias, largura, altura):
+    """Delimita a pessoa única pela união de duas ou mais regiões de ausência."""
+    if len(ausencias) < 2:
+        return None
+    caixas = [item["caixa"] for item in ausencias]
+    x1, y1 = min(c[0] for c in caixas), min(c[1] for c in caixas)
+    x2, y2 = max(c[2] for c in caixas), max(c[3] for c in caixas)
+    margem_x = max((x2 - x1) * 0.08, 8)
+    margem_y = max((y2 - y1) * 0.05, 8)
+    return {
+        "classe": "pessoa", "confianca": min(i["confianca"] for i in ausencias),
+        "caixa": [max(0, x1 - margem_x), max(0, y1 - margem_y),
+                  min(largura - 1, x2 + margem_x), min(altura - 1, y2 + margem_y)],
+        "sintetica": True,
+    }
+
+
 def associar_rostos(rostos, pessoas):
     for rosto in rostos:
         ponto = centro(rosto["caixa"])
@@ -107,7 +142,7 @@ def associar_rostos(rostos, pessoas):
         rosto["pessoa"] = min(
             candidatas,
             key=lambda item: (item["caixa"][2] - item["caixa"][0])
-                             * (item["caixa"][3] - item["caixa"][1]),
+            * (item["caixa"][3] - item["caixa"][1]),
             default=None,
         )
 
@@ -118,19 +153,21 @@ def identidade_do_sinal(classe, caixa, rostos, pessoas):
     rostos_identificados = [rosto for rosto in rostos if rosto.get("identidade")]
     ponto = centro(caixa)
     if classe in {"sem_colete", "sem_luva", "sem_capacete"}:
-        candidatas = [pessoa for pessoa in pessoas if contem(pessoa["caixa"], ponto)]
-        if not candidatas:
+        pessoa = pessoa_do_sinal(caixa, pessoas)
+        if pessoa is None:
             # Os vídeos da apresentação contêm uma pessoa por vez. A caixa
             # regional do EPI pode existir mesmo quando o detector geral não
             # produz uma caixa de pessoa; nesse caso, a única face reconhecida
             # é uma associação inequívoca.
             return rostos_identificados[0] if len(rostos_identificados) == 1 else None
-        pessoa = min(candidatas, key=lambda item: (
-            (item["caixa"][2] - item["caixa"][0]) * (item["caixa"][3] - item["caixa"][1])
-        ))
         return max(
-            (rosto for rosto in rostos if rosto.get("pessoa") is pessoa and rosto.get("identidade")),
-            key=lambda item: item["identidade"]["similaridade"], default=None,
+            (
+                rosto
+                for rosto in rostos
+                if rosto.get("pessoa") is pessoa and rosto.get("identidade")
+            ),
+            key=lambda item: item["identidade"]["similaridade"],
+            default=None,
         )
 
     # A caixa de sem_oculos deve se sobrepor ou estar próxima do rosto.
@@ -150,9 +187,19 @@ def identidade_do_sinal(classe, caixa, rostos, pessoas):
     return min(candidatos, key=lambda item: item[0], default=(None, None))[1]
 
 
-def analisar(video, modelo, amostras_por_segundo, limiar, device,
-             reconhecedor=None, galeria=None, limiar_facial=0.48, margem_facial=0.05,
-             modelo_auxiliar=None, limiar_auxiliar=0.12):
+def analisar(
+    video,
+    modelo,
+    amostras_por_segundo,
+    limiar,
+    device,
+    reconhecedor=None,
+    galeria=None,
+    limiar_facial=0.48,
+    margem_facial=0.05,
+    modelo_auxiliar=None,
+    limiar_auxiliar=0.12,
+):
     import av
 
     nomes = dict(modelo.names)
@@ -169,18 +216,26 @@ def analisar(video, modelo, amostras_por_segundo, limiar, device,
     ]
     if not AUSENCIAS_PRINCIPAIS.issubset(nomes.values()):
         faltantes = sorted(AUSENCIAS_PRINCIPAIS.difference(nomes.values()))
-        raise ValueError(f"Checkpoint sem as classes configuradas: {', '.join(faltantes)}.")
+        raise ValueError(
+            f"Checkpoint sem as classes configuradas: {', '.join(faltantes)}."
+        )
     if modelo_auxiliar:
         classes_auxiliares = {
             classe_auxiliar(nome) for nome in modelo_auxiliar.names.values()
         }
         if "sem_capacete" not in classes_auxiliares:
-            raise ValueError("O modelo auxiliar não contém a classe de ausência de capacete.")
-    indice_pessoa = next((int(indice) for indice, nome in nomes.items() if nome == "pessoa"), None)
+            raise ValueError(
+                "O modelo auxiliar não contém a classe de ausência de capacete."
+            )
+    indice_pessoa = next(
+        (int(indice) for indice, nome in nomes.items() if nome == "pessoa"), None
+    )
     if reconhecedor and indice_pessoa is None:
         raise ValueError("O reconhecimento facial exige a classe pessoa no checkpoint.")
-    indices = indices_ausencias + indices_presentes + (
-        [indice_pessoa] if indice_pessoa is not None else []
+    indices = (
+        indices_ausencias
+        + indices_presentes
+        + ([indice_pessoa] if indice_pessoa is not None else [])
     )
     identificar = None
     if reconhecedor:
@@ -209,20 +264,28 @@ def analisar(video, modelo, amostras_por_segundo, limiar, device,
                 intervalo = float(quadro.duration * quadro.time_base)
             if tempo + 1e-7 < proxima_amostra:
                 continue
-            proxima_amostra = (math.floor((tempo + 1e-7) * amostras_por_segundo) + 1) / amostras_por_segundo
-            janela = janelas.setdefault(int(tempo // JANELA_SEGUNDOS),
-                                        {"quadros_analisados": 0, "indicadores": {},
-                                         "presencas": {}})
+            proxima_amostra = (
+                math.floor((tempo + 1e-7) * amostras_por_segundo) + 1
+            ) / amostras_por_segundo
+            janela = janelas.setdefault(
+                int(tempo // JANELA_SEGUNDOS),
+                {"quadros_analisados": 0, "indicadores": {}, "presencas": {}},
+            )
             janela["quadros_analisados"] += 1
             imagem = quadro.to_ndarray(format="bgr24")
             resultado = modelo.predict(
-                imagem, classes=indices, conf=min(limiar, 0.05), device=device, verbose=False
+                imagem,
+                classes=indices,
+                conf=min(limiar, 0.05),
+                device=device,
+                verbose=False,
             )[0]
             ausencias, pessoas, presentes = [], [], []
             for caixa in resultado.boxes:
                 nome = nomes[int(caixa.cls.item())]
                 dados = {
-                    "classe": nome, "confianca": float(caixa.conf.item()),
+                    "classe": nome,
+                    "confianca": float(caixa.conf.item()),
                     "caixa": caixa.xyxy[0].tolist(),
                 }
                 if nome == "pessoa":
@@ -231,9 +294,20 @@ def analisar(video, modelo, amostras_por_segundo, limiar, device,
                     presentes.append({**dados, "classe": PRESENTES_PRINCIPAIS[nome]})
                 elif nome in ausencias_do_modelo and dados["confianca"] >= limiar:
                     ausencias.append(dados)
+            # O checkpoint unificado pode retornar simultaneamente uma classe
+            # positiva e sua ausência. A evidência positiva da mesma pessoa
+            # prevalece para evitar alertas contraditórios.
+            ausencias = [
+                ausencia
+                for ausencia in ausencias
+                if not confirmado_presente(ausencia, presentes, pessoas)
+            ]
             if modelo_auxiliar:
                 resultado_auxiliar = modelo_auxiliar.predict(
-                    imagem, conf=min(limiar_auxiliar, 0.05), device=device, verbose=False
+                    imagem,
+                    conf=min(limiar_auxiliar, 0.05),
+                    device=device,
+                    verbose=False,
                 )[0]
                 nomes_auxiliares = dict(modelo_auxiliar.names)
                 candidatas_auxiliares = []
@@ -251,14 +325,20 @@ def analisar(video, modelo, amostras_por_segundo, limiar, device,
                         presentes.append(dados)
                     elif dados["confianca"] >= max(
                         limiar_auxiliar,
-                        LIMIARES_CALIBRADOS.get(classe, limiar_auxiliar)
-                        if rotulo in AUSENCIAS else limiar_auxiliar,
+                        (
+                            LIMIARES_CALIBRADOS.get(classe, limiar_auxiliar)
+                            if rotulo in AUSENCIAS
+                            else limiar_auxiliar
+                        ),
                     ):
-                        candidatas_auxiliares.append({
-                            **dados, "regional": rotulo in AUSENCIAS,
-                        })
+                        candidatas_auxiliares.append(
+                            {
+                                **dados,
+                                "regional": rotulo in AUSENCIAS,
+                            }
+                        )
                 for dados in candidatas_auxiliares:
-                    if confirmado_presente(dados, presentes):
+                    if confirmado_presente(dados, presentes, pessoas):
                         continue
                     regional = dados.pop("regional")
                     if regional:
@@ -266,13 +346,23 @@ def analisar(video, modelo, amostras_por_segundo, limiar, device,
                         ausencias.append(dados)
                     else:
                         pessoa = {**dados, "classe": "pessoa"}
-                        ausencias.append({
-                            **dados,
-                            "caixa": regiao_ausencia(dados["classe"], dados["caixa"]),
-                        })
+                        ausencias.append(
+                            {
+                                **dados,
+                                "caixa": regiao_ausencia(
+                                    dados["classe"], dados["caixa"]
+                                ),
+                            }
+                        )
                         # As classes abertas representam a pessoa inteira e também
                         # ajudam a associar o rosto quando o principal não detecta pessoa.
                         pessoas.append(pessoa)
+            if not pessoas:
+                sintetica = pessoa_sintetica(
+                    ausencias, imagem.shape[1], imagem.shape[0],
+                )
+                if sintetica:
+                    pessoas.append(sintetica)
             for classe in {
                 item["classe"] for item in presentes if item["confianca"] >= 0.10
             }:
@@ -292,9 +382,16 @@ def analisar(video, modelo, amostras_por_segundo, limiar, device,
             for ausencia in sorted(
                 ausencias, key=lambda item: item["confianca"], reverse=True
             ):
-                rosto = identidade_do_sinal(ausencia["classe"], ausencia["caixa"], rostos, pessoas)
+                pessoa = pessoa_do_sinal(ausencia["caixa"], pessoas)
+                caixa_evidencia = pessoa["caixa"] if pessoa else ausencia["caixa"]
+                rosto = identidade_do_sinal(
+                    ausencia["classe"], ausencia["caixa"], rostos, pessoas
+                )
                 identidade = rosto.get("identidade") if rosto else None
-                chave = (ausencia["classe"], identidade["id"] if identidade else "desconhecido")
+                chave = (
+                    ausencia["classe"],
+                    identidade["id"] if identidade else "desconhecido",
+                )
                 if chave in vistos_no_quadro:
                     continue
                 vistos_no_quadro.add(chave)
@@ -304,12 +401,19 @@ def analisar(video, modelo, amostras_por_segundo, limiar, device,
                 indicador["quadros_com_sinal"] += 1
                 if ausencia["confianca"] > indicador.get("confianca", -1):
                     indicador.update(
-                        confianca=ausencia["confianca"], instante_segundos=round(tempo, 3),
-                        caixa_xyxy=[round(valor) for valor in ausencia["caixa"]],
+                        confianca=ausencia["confianca"],
+                        instante_segundos=round(tempo, 3),
+                        # Uma ausência não é um objeto que possa ser delimitado.
+                        # A evidência destaca o trabalhador ao qual o alerta se
+                        # refere, evitando caixas arbitrárias em braços/pernas.
+                        caixa_xyxy=[round(valor) for valor in caixa_evidencia],
                     )
-                if identidade and identidade["similaridade"] > indicador.get("similaridade_facial", -1):
+                if identidade and identidade["similaridade"] > indicador.get(
+                    "similaridade_facial", -1
+                ):
                     indicador.update(
-                        trabalhador_id=identidade["id"], trabalhador_nome=identidade["nome"],
+                        trabalhador_id=identidade["id"],
+                        trabalhador_nome=identidade["nome"],
                         trabalhador_email=identidade["email"],
                         similaridade_facial=identidade["similaridade"],
                     )
@@ -320,7 +424,8 @@ def analisar(video, modelo, amostras_por_segundo, limiar, device,
     saida, totais = [], Counter()
     for indice in range(math.ceil(duracao / JANELA_SEGUNDOS)):
         janela = janelas.get(
-            indice, {"quadros_analisados": 0, "indicadores": {}, "presencas": {}},
+            indice,
+            {"quadros_analisados": 0, "indicadores": {}, "presencas": {}},
         )
         indicadores = []
         por_classe = {}
@@ -335,7 +440,8 @@ def analisar(video, modelo, amostras_por_segundo, limiar, device,
             escolhido = max(
                 reconhecidos or sinais,
                 key=lambda sinal: (
-                    sinal.get("similaridade_facial", -1), sinal["confianca"],
+                    sinal.get("similaridade_facial", -1),
+                    sinal["confianca"],
                 ),
             ).copy()
             melhor_caixa = max(sinais, key=lambda sinal: sinal["confianca"])
@@ -347,15 +453,19 @@ def analisar(video, modelo, amostras_por_segundo, limiar, device,
             )
             consolidados.append(escolhido)
         for sinal in sorted(consolidados, key=lambda item: item["classe"]):
-            if sinal["quadros_com_sinal"] >= 2:
+            if sinal["quadros_com_sinal"] >= minimo_persistencia(
+                janela["quadros_analisados"]
+            ):
                 indicadores.append(sinal)
                 totais[sinal["classe"]] += 1
-        saida.append({
-            "inicio_segundos": indice * JANELA_SEGUNDOS,
-            "fim_segundos": round(min((indice + 1) * JANELA_SEGUNDOS, duracao), 3),
-            "quadros_analisados": janela["quadros_analisados"],
-            "possiveis_ausencias": indicadores,
-        })
+        saida.append(
+            {
+                "inicio_segundos": indice * JANELA_SEGUNDOS,
+                "fim_segundos": round(min((indice + 1) * JANELA_SEGUNDOS, duracao), 3),
+                "quadros_analisados": janela["quadros_analisados"],
+                "possiveis_ausencias": indicadores,
+            }
+        )
 
     # As gravações da demonstração contêm uma pessoa por vídeo. Se a mesma
     # identidade foi confirmada em ao menos um trecho e nenhuma outra pessoa
@@ -363,24 +473,33 @@ def analisar(video, modelo, amostras_por_segundo, limiar, device,
     # estava pequeno, inclinado ou momentaneamente oculto. Havendo duas ou mais
     # identidades, os sinais ambíguos continuam sem associação automática.
     reconhecidos = [
-        sinal for janela in saida for sinal in janela["possiveis_ausencias"]
+        sinal
+        for janela in saida
+        for sinal in janela["possiveis_ausencias"]
         if sinal.get("trabalhador_id")
     ]
     identidades = {sinal["trabalhador_id"] for sinal in reconhecidos}
     if len(identidades) == 1:
         referencia = max(
-            reconhecidos, key=lambda sinal: sinal.get("similaridade_facial", -1),
+            reconhecidos,
+            key=lambda sinal: sinal.get("similaridade_facial", -1),
         )
         campos = (
-            "trabalhador_id", "trabalhador_nome", "trabalhador_email",
+            "trabalhador_id",
+            "trabalhador_nome",
+            "trabalhador_email",
             "similaridade_facial",
         )
         for janela in saida:
             for sinal in janela["possiveis_ausencias"]:
                 if not sinal.get("trabalhador_id"):
                     sinal.update({campo: referencia[campo] for campo in campos})
-    return {"video": video.name, "duracao_segundos": round(duracao, 3),
-            "janelas_com_sinal_por_classe": dict(sorted(totais.items())), "janelas": saida}
+    return {
+        "video": video.name,
+        "duracao_segundos": round(duracao, 3),
+        "janelas_com_sinal_por_classe": dict(sorted(totais.items())),
+        "janelas": saida,
+    }
 
 
 def main():
@@ -406,8 +525,11 @@ def main():
         cli.error("O checkpoint auxiliar informado não foi encontrado.")
     if args.saida.exists():
         cli.error("O relatório de destino já existe. Use outro caminho.")
-    if (args.amostras_por_segundo < 1 or not 0 < args.confianca <= 1
-            or not 0 < args.confianca_auxiliar <= 1):
+    if (
+        args.amostras_por_segundo < 1
+        or not 0 < args.confianca <= 1
+        or not 0 < args.confianca_auxiliar <= 1
+    ):
         cli.error("Use amostragem positiva e limiares de confiança entre 0 e 1.")
 
     import av
@@ -418,7 +540,9 @@ def main():
         if args.banco_biometrico:
             chave = getenv("VIGIA_BIOMETRIA_CHAVE")
             if not chave:
-                raise ValueError("VIGIA_BIOMETRIA_CHAVE é obrigatória para usar a galeria facial.")
+                raise ValueError(
+                    "VIGIA_BIOMETRIA_CHAVE é obrigatória para usar a galeria facial."
+                )
             reconhecedor, galeria = carregar_biometria(
                 args.banco_biometrico, chave, args.modelo_facial, args.device
             )
@@ -430,13 +554,23 @@ def main():
             if not AUSENCIAS.issubset(rotulos_modelo) and not rotulos_abertos.issubset(
                 rotulos_modelo
             ):
-                modelo_auxiliar.set_classes([
-                    *ROTULOS_AUXILIARES, *ROTULOS_PRESENTES,
-                ])
+                modelo_auxiliar.set_classes(
+                    [
+                        *ROTULOS_AUXILIARES,
+                        *ROTULOS_PRESENTES,
+                    ]
+                )
         relatorio = analisar(
-            args.video, YOLO(str(args.pesos.resolve())), args.amostras_por_segundo,
-            args.confianca, args.device, reconhecedor, galeria,
-            args.limiar_facial, args.margem_facial, modelo_auxiliar,
+            args.video,
+            YOLO(str(args.pesos.resolve())),
+            args.amostras_por_segundo,
+            args.confianca,
+            args.device,
+            reconhecedor,
+            galeria,
+            args.limiar_facial,
+            args.margem_facial,
+            modelo_auxiliar,
             args.confianca_auxiliar,
         )
         args.saida.parent.mkdir(parents=True, exist_ok=True)
