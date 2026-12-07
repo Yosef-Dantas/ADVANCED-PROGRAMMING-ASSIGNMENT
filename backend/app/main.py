@@ -40,7 +40,9 @@ def criar_app(config: Config | None = None, analisar=inferir, reconhecedor=None)
                 reconhecedor or ReconhecedorFacial(config.biometria.modelo, config.device)
                 if config.biometria else None
             )
-            worker = Processador(engine, config, analisar)
+            worker = Processador(
+                engine, config, analisar, reconhecedor=app.state.reconhecedor,
+            )
             app.state.worker = worker
             worker.iniciar()
             try:

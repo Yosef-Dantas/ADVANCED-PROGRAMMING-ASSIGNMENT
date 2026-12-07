@@ -38,6 +38,7 @@ class ConfigBiometria:
     modelo: str = "buffalo_l"
     limiar: float = 0.48
     margem: float = 0.05
+    limiar_video: float = 0.42
 
     @classmethod
     def ambiente(cls):
@@ -46,9 +47,14 @@ class ConfigBiometria:
             return None
         limiar = float(getenv("VIGIA_FACE_LIMIAR", "0.48"))
         margem = float(getenv("VIGIA_FACE_MARGEM", "0.05"))
-        if not 0 < limiar <= 1 or not 0 <= margem < 1:
+        limiar_video = float(getenv("VIGIA_FACE_VIDEO_LIMIAR", "0.42"))
+        if (not 0 < limiar <= 1 or not 0 < limiar_video <= 1
+                or not 0 <= margem < 1):
             raise ValueError("Configure limites faciais entre 0 e 1.")
-        return cls(chave, getenv("VIGIA_FACE_MODELO", "buffalo_l"), limiar, margem)
+        return cls(
+            chave, getenv("VIGIA_FACE_MODELO", "buffalo_l"), limiar, margem,
+            limiar_video,
+        )
 
 
 @dataclass(frozen=True)
@@ -57,6 +63,7 @@ class Config:
     python: str
     script: Path
     pesos: Path
+    pesos_auxiliar: Path | None = None
     device: str = "cpu"
     origem: str | None = None
     limite_bytes: int = 150 * 1024 * 1024
@@ -68,6 +75,7 @@ class Config:
     @classmethod
     def ambiente(cls):
         venv = RAIZ / "ia" / ".venv" / ("Scripts/python.exe" if name == "nt" else "bin/python")
+        pesos_auxiliar = getenv("VIGIA_PESOS_AUXILIAR")
         return cls(
             dados=Path(getenv("VIGIA_DADOS", str(RAIZ / "backend/dados"))).resolve(),
             python=getenv("VIGIA_PYTHON", str(venv) if venv.is_file() else sys.executable),
@@ -75,8 +83,9 @@ class Config:
                 "VIGIA_SCRIPT", str(RAIZ / "backend/ia/inferencia/analisar_video.py"),
             )).resolve(),
             pesos=Path(getenv(
-                "VIGIA_PESOS", str(RAIZ / "backend/ia/modelos/vigia_epi_v2_best.pt"),
+                "VIGIA_PESOS", str(RAIZ / "backend/ia/modelos/vigia_epi_v5_best.pt"),
             )).resolve(),
+            pesos_auxiliar=Path(pesos_auxiliar).resolve() if pesos_auxiliar else None,
             device=getenv("VIGIA_DEVICE", "cpu"),
             origem=getenv("VIGIA_ORIGEM"),
             email=ConfigEmail.ambiente(),

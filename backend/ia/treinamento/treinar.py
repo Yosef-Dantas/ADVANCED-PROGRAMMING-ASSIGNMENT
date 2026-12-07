@@ -19,6 +19,7 @@ def main():
     cli.add_argument("--patience", type=int, default=10)
     cli.add_argument("--optimizer", default="auto")
     cli.add_argument("--cache", choices=("false", "disk", "ram"), default="false")
+    cli.add_argument("--project", type=Path, default=Path("backend/ia/resultados"))
     cli.add_argument("--avaliar", type=Path, metavar="BEST.PT")
     cli.add_argument("--avaliar-name", default="teste")
     args = cli.parse_args()
@@ -36,7 +37,7 @@ def main():
     cache = False if args.cache == "false" else args.cache
     opcoes = dict(data=str(args.dados.resolve()), imgsz=args.imgsz, batch=args.batch,
                   device=args.device, workers=args.workers, cache=cache,
-                  project=str(Path("ia/resultados").resolve()))
+                  project=str(args.project.resolve()))
     if args.avaliar:
         modelo = YOLO(str(args.avaliar.resolve()))
         metricas = modelo.val(split="test", name=args.avaliar_name, plots=True, **opcoes)

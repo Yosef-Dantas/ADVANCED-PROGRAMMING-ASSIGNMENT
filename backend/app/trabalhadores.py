@@ -31,28 +31,31 @@ def texto(valor, campo, limite):
 
 def servicos(request):
     if request.app.state.cofre_biometrico is None or request.app.state.reconhecedor is None:
-        raise HTTPException(503, "Biometria desativada. Configure VIGIA_BIOMETRIA_CHAVE.")
+        raise HTTPException(
+            503,
+            "A biometria está indisponível porque a chave de proteção não foi configurada.",
+        )
     return request.app.state.cofre_biometrico, request.app.state.reconhecedor
 
 
 async def extrair_referencias(fotos, reconhecedor):
     if not 3 <= len(fotos) <= 5:
-        raise HTTPException(400, "Envie de 3 a 5 fotos do mesmo trabalhador.")
+        raise HTTPException(400, "Envie de três a cinco imagens da mesma pessoa.")
     vetores = []
     try:
         for numero, foto in enumerate(fotos, 1):
             tipo = (foto.content_type or "").split(";")[0].casefold()
             if tipo not in TIPOS:
-                raise HTTPException(415, f"Foto {numero}: use JPEG, PNG ou WebP.")
+                raise HTTPException(415, f"Imagem {numero}: formato inválido. Utilize JPEG, PNG ou WebP.")
             conteudo = await foto.read(LIMITE_FOTO + 1)
             if not conteudo:
-                raise HTTPException(400, f"Foto {numero} está vazia.")
+                raise HTTPException(400, f"A imagem {numero} está vazia.")
             if len(conteudo) > LIMITE_FOTO:
-                raise HTTPException(413, f"Foto {numero} excede 8 MiB.")
+                raise HTTPException(413, f"A imagem {numero} excede o limite de 8 MiB.")
             try:
                 vetor = await run_in_threadpool(reconhecedor.extrair_referencia, conteudo)
             except ErroBiometria as erro:
-                raise HTTPException(422, f"Foto {numero}: {erro}") from None
+                raise HTTPException(422, f"Imagem {numero}: {erro}") from None
             vetores.append(vetor)
     finally:
         for foto in fotos:

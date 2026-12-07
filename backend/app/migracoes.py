@@ -61,15 +61,24 @@ REVISOES = (
         "UPDATE ocorrencias SET numero = rowid WHERE numero IS NULL",
         "CREATE INDEX IF NOT EXISTS idx_ocorrencias_numero ON ocorrencias(numero)",
     ),
+    (
+        # Título humano da análise; registros anteriores preservam o nome do arquivo.
+        "ALTER TABLE analises ADD COLUMN nome TEXT",
+        "UPDATE analises SET nome = arquivo WHERE nome IS NULL OR trim(nome) = ''",
+    ),
+    (
+        # Quadro marcado persistido para consulta na interface.
+        "ALTER TABLE ocorrencias ADD COLUMN evidencia TEXT",
+    ),
 )
 
 COLUNAS = {
-    "analises": {"id", "arquivo", "extensao", "setor", "local", "gravado_em", "gravado_hora",
+    "analises": {"id", "nome", "arquivo", "extensao", "setor", "local", "gravado_em", "gravado_hora",
                  "criado_em", "atualizado_em", "status", "erro", "relatorio"},
     "ocorrencias": {"id", "analise_id", "classe", "instante", "inicio", "fim", "confianca",
                     "caixa", "quadros", "status", "observacao", "revisado_em",
                     "trabalhador_id", "trabalhador_nome", "trabalhador_email",
-                    "similaridade_facial", "numero"},
+                    "similaridade_facial", "numero", "evidencia"},
     "notificacoes_email": {"analise_id", "estado", "atualizado_em", "motivo"},
     "trabalhadores": {"id", "nome", "email", "embeddings", "consentimento_em", "criado_em",
                       "ativo", "acesso_sistema", "papel", "senha_hash"},

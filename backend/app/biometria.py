@@ -114,17 +114,22 @@ class ReconhecedorFacial:
         except UnidentifiedImageError:
             raise ErroBiometria("Arquivo de imagem inválido.") from None
 
-    def observar(self, imagem_bgr):
+    def observar(self, imagem_bgr, confianca_minima=0.70, tamanho_minimo=60):
         rostos = []
         for rosto in self._carregar().get(imagem_bgr):
             caixa = [float(valor) for valor in rosto.bbox]
             largura, altura = caixa[2] - caixa[0], caixa[3] - caixa[1]
-            if float(rosto.det_score) < 0.70 or min(largura, altura) < 60:
+            if (float(rosto.det_score) < confianca_minima
+                    or min(largura, altura) < tamanho_minimo):
                 continue
             vetor = [float(valor) for valor in rosto.normed_embedding]
             rostos.append({"caixa": caixa, "embedding": vetor,
                            "confianca_deteccao": float(rosto.det_score)})
         return rostos
+
+    def observar_video(self, imagem_bgr):
+        """Aceita rostos menores de CFTV sem relaxar as regras do login."""
+        return self.observar(imagem_bgr, confianca_minima=0.65, tamanho_minimo=32)
 
     def extrair_referencia(self, conteudo: bytes) -> list[float]:
         rostos = self.observar(self._imagem(conteudo))

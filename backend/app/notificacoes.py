@@ -1,7 +1,6 @@
 from email.headerregistry import Address
 from email.message import EmailMessage
 from html import escape
-from io import BytesIO
 from smtplib import SMTP_SSL
 from ssl import create_default_context
 from unicodedata import combining, normalize
@@ -9,11 +8,53 @@ from unicodedata import combining, normalize
 from sqlmodel import Session, select
 
 from .banco import agora
+from .evidencias import capturar
 from .modelos import Analise, NotificacaoEmail, Relatorio
 
 
 NOMES = {"sem_mascara": "Máscara", "sem_oculos": "Óculos de proteção",
-         "sem_colete": "Colete", "sem_luva": "Luva"}
+         "sem_colete": "Colete", "sem_luva": "Luva", "sem_capacete": "Capacete"}
+APLICACAO = "Curiosus"
+
+
+def html_email(titulo, introducao, detalhes, sinais, destinatario=None):
+    """Template compatível com clientes de e-mail, usando apenas estilos inline."""
+    saudacao = f"<p style='margin:0 0 16px'>Olá, {escape(destinatario)}.</p>" if destinatario else ""
+    linhas = "".join(
+        "<tr><td style='padding:7px 0;color:#71717a;width:155px'>"
+        f"{escape(campo)}</td><td style='padding:7px 0;color:#18181b;font-weight:600'>"
+        f"{escape(str(valor))}</td></tr>"
+        for campo, valor in detalhes
+    )
+    itens = "".join(
+        "<li style='margin:0 0 8px;color:#27272a'>" + escape(sinal) + "</li>"
+        for sinal in sinais
+    )
+    return (
+        "<!doctype html><html><body style='margin:0;background:#f4f4f5;font-family:Arial,sans-serif'>"
+        "<table role='presentation' width='100%' cellspacing='0' cellpadding='0' "
+        "style='background:#f4f4f5;padding:28px 12px'><tr><td align='center'>"
+        "<table role='presentation' width='600' cellspacing='0' cellpadding='0' "
+        "style='max-width:600px;width:100%;background:#fff;border:1px solid #e4e4e7;border-radius:12px;overflow:hidden'>"
+        "<tr><td style='background:#09090b;padding:22px 28px;color:#fff'>"
+        f"<b style='font-size:22px'>{APLICACAO}</b>"
+        "<span style='display:block;margin-top:5px;color:#f59e0b;font-size:12px;letter-spacing:.08em'>"
+        "SEGURANÇA OPERACIONAL</span></td></tr>"
+        "<tr><td style='padding:28px;color:#27272a;font-size:14px;line-height:1.55'>"
+        f"{saudacao}<h1 style='margin:0 0 12px;font-size:22px;color:#18181b'>{escape(titulo)}</h1>"
+        f"<p style='margin:0 0 22px;color:#52525b'>{escape(introducao)}</p>"
+        "<div style='border-left:4px solid #f59e0b;background:#fffbeb;padding:14px 16px;margin-bottom:22px'>"
+        "<b style='color:#92400e'>Atenção necessária</b>"
+        "<ul style='padding-left:20px;margin:10px 0 0'>" + itens + "</ul></div>"
+        "<table role='presentation' width='100%' cellspacing='0' cellpadding='0' "
+        "style='border-top:1px solid #e4e4e7;border-bottom:1px solid #e4e4e7'>" + linhas + "</table>"
+        "<p style='margin:22px 0 0;color:#71717a;font-size:12px'>"
+        "As evidências visuais estão anexadas a esta mensagem. A sinalização automática deve ser "
+        "confirmada por uma pessoa responsável.</p></td></tr>"
+        "<tr><td style='padding:16px 28px;background:#fafafa;color:#a1a1aa;font-size:11px'>"
+        f"Mensagem automática enviada pelo {APLICACAO}. Não responda a este e-mail."
+        "</td></tr></table></td></tr></table></body></html>"
+    )
 
 
 def chave_setor(setor):
@@ -42,49 +83,6 @@ def emails_do_setor(arquivo, setor):
     return setores.get(procurado, [])
 
 
-def jpg_com_marcacao(quadro, sinal):
-    from PIL import ImageDraw
-
-    imagem = quadro.to_image()
-    desenho = ImageDraw.Draw(imagem)
-    x1, y1, x2, y2 = sinal.caixa_xyxy
-    x1, x2 = sorted((min(max(x1, 0), imagem.width - 1), min(max(x2, 0), imagem.width - 1)))
-    y1, y2 = sorted((min(max(y1, 0), imagem.height - 1), min(max(y2, 0), imagem.height - 1)))
-    desenho.rectangle((x1, y1, x2, y2), outline="#ff3b30", width=3)
-    imagem.thumbnail((1280, 720))
-    saida = BytesIO()
-    imagem.save(saida, "JPEG", quality=85)
-    return saida.getvalue()
-
-
-def capturar(video, sinais):
-    import av
-
-    pendentes = iter(sorted(sinais, key=lambda sinal: sinal.instante_segundos))
-    sinal = next(pendentes, None)
-    origem, anterior = None, None
-    with av.open(str(video)) as conteiner:
-        for quadro in conteiner.decode(video=0):
-            if quadro.time is None:
-                continue
-            if origem is None:
-                origem = quadro.time
-            tempo = quadro.time - origem
-            while sinal is not None and tempo + 0.001 >= sinal.instante_segundos:
-                escolhido = quadro
-                if anterior and abs(anterior[0] - sinal.instante_segundos) < abs(tempo - sinal.instante_segundos):
-                    escolhido = anterior[1]
-                if abs(escolhido.time - origem - sinal.instante_segundos) > 0.01:
-                    raise ValueError("Quadro do alerta não encontrado no instante registrado.")
-                yield sinal.classe.value, jpg_com_marcacao(escolhido, sinal)
-                sinal = next(pendentes, None)
-            if sinal is None:
-                return
-            anterior = tempo, quadro
-    if sinal is not None:
-        raise ValueError("Fim do vídeo antes do quadro do alerta.")
-
-
 def montar_email(remetente, item, destinatarios, video, extrair=capturar):
     relatorio = Relatorio.model_validate_json(item.relatorio)
     melhores = {}
@@ -97,10 +95,10 @@ def montar_email(remetente, item, destinatarios, video, extrair=capturar):
     email = EmailMessage()
     email["From"] = remetente
     email["To"] = tuple(Address(addr_spec=endereco) for endereco in destinatarios)
-    email["Subject"] = f"[Vigia EPI] Possível ausência de EPI — {item.setor}"
-    email["Message-ID"] = f"<vigia-{item.id}@{email['From'].addresses[0].domain}>"
+    email["Subject"] = f"[{APLICACAO}] Ocorrência de EPI para revisão — {item.setor}"
+    email["Message-ID"] = f"<curiosus-{item.id}@{email['From'].addresses[0].domain}>"
     sinais = [
-        f"{NOMES[classe]}: {sinal.instante_segundos:.3f} s do vídeo; confiança {sinal.confianca:.0%}"
+        f"{NOMES[classe]}: sinalização no instante {sinal.instante_segundos:.3f} s do vídeo"
         for classe, sinal in melhores.items()
     ]
     lista = "\n".join(f"- {sinal}" for sinal in sinais)
@@ -116,13 +114,13 @@ def montar_email(remetente, item, destinatarios, video, extrair=capturar):
         ("Data da gravação", item.gravado_em or "não informada"),
         ("Envio do vídeo (UTC)", item.criado_em), ("Análise", item.id),
     )
-    metadados = "".join(f"<li><b>{campo}</b> {escape(valor)}</li>" for campo, valor in detalhes)
-    evidencias = "".join(f"<li>{escape(sinal)}</li>" for sinal in sinais)
     email.add_alternative(
-        "<h1>Vigia EPI</h1><h2>Possível ausência de EPI</h2>"
-        "<p>A análise automática sinalizou uma possível ausência de EPI. "
-        "Confira os quadros anexos antes de registrar a conclusão.</p>"
-        f"<ul>{metadados}</ul><h3>Sinalizações</h3><ul>{evidencias}</ul>",
+        html_email(
+            "Ocorrência de EPI para revisão",
+            "A análise automática identificou possíveis ausências de equipamentos de proteção. "
+            "Revise as evidências antes de concluir a ocorrência.",
+            detalhes, sinais,
+        ),
         subtype="html",
     )
     for classe, quadro in extrair(video, melhores.values()):
@@ -130,14 +128,20 @@ def montar_email(remetente, item, destinatarios, video, extrair=capturar):
     return email
 
 
-def montar_email_trabalhador(remetente, item, nome, endereco, sinais):
+def montar_email_trabalhador(remetente, item, nome, endereco, sinais, video, extrair=capturar):
+    sinais = list(sinais)
     email = EmailMessage()
     email["From"] = remetente
     email["To"] = Address(display_name=nome, addr_spec=endereco)
-    email["Subject"] = "[Vigia EPI] Verifique seu equipamento de proteção"
+    email["Subject"] = f"[{APLICACAO}] Verifique seus equipamentos de proteção"
+    descricoes = [
+        f"{NOMES[sinal.classe.value]}: sinalização no instante "
+        f"{sinal.instante_segundos:.3f} s do vídeo"
+        for sinal in sinais
+    ]
     lista = "\n".join(
-        f"- {NOMES[sinal.classe.value]}: {sinal.instante_segundos:.3f} s do vídeo; "
-        f"confiança {sinal.confianca:.0%}"
+        f"- {NOMES[sinal.classe.value]}: sinalização no instante "
+        f"{sinal.instante_segundos:.3f} s do vídeo"
         for sinal in sinais
     )
     email.set_content(
@@ -146,12 +150,31 @@ def montar_email_trabalhador(remetente, item, nome, endereco, sinais):
         "Confira o equipamento antes de continuar a atividade.\n\n"
         f"Local: {item.local}\nData da gravação: {item.gravado_em or 'não informada'}\n"
         f"Análise: {item.id}\n\n{lista}\n\n"
-        "Este aviso é automático e deve ser confirmado por uma pessoa responsável."
+        "As evidências estão anexadas. Este aviso é automático e deve ser confirmado "
+        "por uma pessoa responsável."
     )
+    detalhes = (
+        ("Ocorrência", item.nome), ("Setor", item.setor), ("Local", item.local),
+        ("Vídeo", item.arquivo),
+        ("Data da gravação", item.gravado_em or "não informada"),
+    )
+    email.add_alternative(
+        html_email(
+            "Verifique seus equipamentos de proteção",
+            "A análise automática associou a você uma possível ausência de EPI. "
+            "Confira as evidências e regularize os equipamentos antes de continuar a atividade.",
+            detalhes, descricoes, destinatario=nome,
+        ),
+        subtype="html",
+    )
+    for classe, quadro in extrair(video, sinais):
+        email.add_attachment(
+            quadro, maintype="image", subtype="jpeg", filename=f"evidencia-{classe}.jpg",
+        )
     return email
 
 
-def emails_dos_trabalhadores(remetente, item):
+def emails_dos_trabalhadores(remetente, item, video):
     relatorio = Relatorio.model_validate_json(item.relatorio)
     grupos = {}
     for janela in relatorio.janelas:
@@ -169,7 +192,8 @@ def emails_dos_trabalhadores(remetente, item):
                 grupo["sinais"][classe] = sinal
     return [
         montar_email_trabalhador(
-            remetente, item, grupo["nome"], grupo["email"], grupo["sinais"].values()
+            remetente, item, grupo["nome"], grupo["email"],
+            grupo["sinais"].values(), video,
         )
         for grupo in grupos.values()
     ]
@@ -207,9 +231,9 @@ def enviar_proxima(engine, dados, config, transportar=enviar_smtp):
                 emails_do_setor(config.destinatarios, item.setor)
                 if config.destinatarios.is_file() else []
             )
-            mensagens = emails_dos_trabalhadores(config.remetente, item)
+            video = dados / "videos" / (item.id + item.extensao)
+            mensagens = emails_dos_trabalhadores(config.remetente, item, video)
             if destinatarios:
-                video = dados / "videos" / (item.id + item.extensao)
                 mensagens.insert(0, montar_email(config.remetente, item, destinatarios, video))
             if not mensagens:
                 tarefa.estado = "sem_destinatario"

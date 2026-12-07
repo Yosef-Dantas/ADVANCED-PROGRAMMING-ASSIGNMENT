@@ -8,8 +8,8 @@ export const sessao = {
 
 async function respostaErro(response) {
   const padrao = response.status >= 500
-    ? "Backend indisponível ou com erro interno. Verifique se a API está iniciada."
-    : `Erro ${response.status}`;
+    ? "O serviço da aplicação apresentou uma falha interna."
+    : `A solicitação não foi concluída (código ${response.status}).`;
   try {
     const texto = await response.text();
     if (!texto) return padrao;
@@ -32,7 +32,7 @@ export async function request(path, options = {}) {
   try {
     response = await fetch(API + path, { ...options, headers });
   } catch (_) {
-    throw new Error("Não foi possível conectar ao backend.");
+    throw new Error("O serviço da aplicação está indisponível. Verifique se o backend está em execução.");
   }
   if (!response.ok) {
     const mensagem = (await respostaErro(response)) || `Erro ${response.status}`;
@@ -67,7 +67,7 @@ export const api = {
   analises: (query = "?pagina=1&limite=50") => request(`/analises${query}`),
   analise: (id) => request(`/analises/${id}`),
   async enviarAnalise(video, dados) {
-    const query = new URLSearchParams({ arquivo: video.name, setor: dados.setor, local: dados.local });
+    const query = new URLSearchParams({ nome: dados.nome, arquivo: video.name, setor: dados.setor, local: dados.local });
     if (dados.gravado_em) query.set("gravado_em", dados.gravado_em);
     if (dados.gravado_hora) query.set("gravado_hora", dados.gravado_hora);
     const tipos = { mp4: "video/mp4", mkv: "video/x-matroska", mov: "video/quicktime", avi: "video/x-msvideo", webm: "video/webm" };
@@ -79,6 +79,13 @@ export const api = {
   ocorrencias: (query = "?pagina=1&limite=50") => request(`/ocorrencias${query}`),
   ocorrencia: (id) => request(`/ocorrencias/${id}`),
   revisarOcorrencia: (id, dados) => request(`/ocorrencias/${id}`, json("PATCH", dados)),
+  async evidenciaOcorrencia(id) {
+    const response = await fetch(`${API}/ocorrencias/${encodeURIComponent(id)}/evidencia`, {
+      headers: { Authorization: `Bearer ${sessao.token()}` },
+    });
+    if (!response.ok) throw new Error(await respostaErro(response));
+    return URL.createObjectURL(await response.blob());
+  },
   async baixarAnalise(item) {
     const response = await fetch(`${API}/analises/${item.id}/arquivo`, {
       headers: { Authorization: `Bearer ${sessao.token()}` },

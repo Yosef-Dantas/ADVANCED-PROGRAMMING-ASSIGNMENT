@@ -71,7 +71,7 @@ def test_relatorio_fila_painel_revisao_e_persistencia(tmp_path):
 
     with TestClient(criar_app(config, analisar)) as cliente:
         autenticar(cliente)
-        parametros = {"arquivo": "gravacao.mp4", "setor": "Produção",
+        parametros = {"nome": "Inspeção da linha 1", "arquivo": "gravacao.mp4", "setor": "Produção",
                       "local": "Linha 1", "gravado_em": "2026-11-20"}
 
         def enviar(conteudo, tipo):
@@ -106,6 +106,8 @@ def test_relatorio_fila_painel_revisao_e_persistencia(tmp_path):
 
         sinais = cliente.get("/api/ocorrencias?classe=sem_luva").json()
         assert sinais["total"] == 1
+        assert cliente.get("/api/ocorrencias?nome=linha%201").json()["total"] == 1
+        assert cliente.get("/api/ocorrencias?nome=inexistente").json()["total"] == 0
         id_sinal = quote(sinais["itens"][0]["id"], safe="")
         detalhe = f"/api/ocorrencias/{id_sinal}"
         assert cliente.get(detalhe).json()["setor"] == "Produção"
@@ -123,7 +125,7 @@ def test_relatorio_fila_painel_revisao_e_persistencia(tmp_path):
         assert cliente.get(detalhe).json()["status"] == "falso_positivo"
         assert cliente.patch(caminho, json={}).status_code == 422
         atualizada = cliente.patch(caminho, json={
-            "arquivo": "demonstracao.mp4", "setor": "Laboratório",
+            "nome": "Inspeção do laboratório", "arquivo": "demonstracao.mp4", "setor": "Laboratório",
             "local": "Bancada 2", "gravado_em": "2026-11-21",
         })
         assert atualizada.status_code == 200, atualizada.text

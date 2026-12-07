@@ -9,7 +9,9 @@ SPEC.loader.exec_module(MODULO)
 
 
 def test_classes_e_associacao_da_identidade():
-    assert MODULO.AUSENCIAS == {"sem_oculos", "sem_colete"}
+    assert MODULO.AUSENCIAS == {
+        "sem_oculos", "sem_colete", "sem_luva", "sem_capacete",
+    }
     pessoa = {"caixa": [0, 0, 200, 400]}
     identidade = {"id": "ana", "similaridade": .82}
     rosto = {"caixa": [50, 20, 150, 130], "identidade": identidade}
@@ -20,6 +22,9 @@ def test_classes_e_associacao_da_identidade():
     ) is rosto
     assert MODULO.identidade_do_sinal(
         "sem_colete", [40, 130, 160, 330], [rosto], [pessoa]
+    ) is rosto
+    assert MODULO.identidade_do_sinal(
+        "sem_capacete", [40, 0, 160, 150], [rosto], [pessoa]
     ) is rosto
     assert MODULO.identidade_do_sinal(
         "sem_oculos", [400, 400, 500, 500], [rosto], [pessoa]

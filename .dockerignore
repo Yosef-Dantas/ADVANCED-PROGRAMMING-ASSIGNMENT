@@ -1,0 +1,17 @@
+.git
+.github
+ia/.venv
+backend/dados
+backend/.env
+backend/.pytest_cache
+backend/.ruff_cache
+backend/tests
+backend/ia/dados
+backend/ia/resultados
+backend/ia/treinamento
+frontend/node_modules
+frontend/dist
+**/__pycache__
+*.pyc
+*.pyo
+*.log

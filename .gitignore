@@ -1,4 +1,6 @@
 ia/.venv/
+ia/dados/
+ia/resultados/
 backend/dados/
 backend/.pytest_cache/
 backend/.ruff_cache/

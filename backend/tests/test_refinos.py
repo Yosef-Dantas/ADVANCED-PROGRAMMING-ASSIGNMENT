@@ -8,6 +8,7 @@ from sqlmodel import Session
 
 from app.banco import abrir_banco, concluir
 from app.configuracao import ConfigEmail
+from app.evidencias import salvar_evidencias
 from app.main import criar_app
 from app.migracoes import REVISOES
 from app.modelos import Analise, NotificacaoEmail, Relatorio, Revisao
@@ -83,7 +84,8 @@ def test_email_por_setor_anexa_jpeg_e_evitar_reenvio(tmp_path):
                 "janelas": [{"inicio_segundos": 0, "fim_segundos": 2,
                              "quadros_analisados": 4, "possiveis_ausencias": [sinal]}],
             })
-            concluir(db, item, relatorio, notificar=True)
+            evidencias = salvar_evidencias(video, item.id, relatorio, tmp_path)
+            concluir(db, item, relatorio, notificar=True, evidencias=evidencias)
         mensagens = []
 
         def transporte(_, mensagem):
@@ -95,7 +97,10 @@ def test_email_por_setor_anexa_jpeg_e_evitar_reenvio(tmp_path):
         email, trabalhador = mensagens
         assert email["To"].addresses[0].addr_spec == "qa@example.invalid"
         assert trabalhador["To"].addresses[0].addr_spec == "ana@example.invalid"
-        assert not list(trabalhador.iter_attachments())
+        anexo_trabalhador, = trabalhador.iter_attachments()
+        assert anexo_trabalhador.get_filename() == "evidencia-sem_luva.jpg"
+        assert anexo_trabalhador.get_payload(decode=True).startswith(b"\xff\xd8")
+        assert "Curiosus" in trabalhador["Subject"]
         anexo, = email.iter_attachments()
         assert anexo.get_filename() == "sem_luva.jpg"
         assert anexo.get_payload(decode=True).startswith(b"\xff\xd8")
@@ -103,6 +108,7 @@ def test_email_por_setor_anexa_jpeg_e_evitar_reenvio(tmp_path):
             assert db.get(NotificacaoEmail, "qa").estado == "enviada"
             assert indicadores(db, [])["total_de_sinais"] == 1
             sinal = ocorrencias(db, [])["itens"][0]
+            assert sinal.evidencia_url and next((tmp_path / "evidencias" / "qa").iterdir()).is_file()
             resposta = revisar(sinal.id, Revisao(status="falso_positivo", observacao="QA"), db)
             assert resposta.id == sinal.id and resposta.status.value == "falso_positivo"
             assert indicadores(db, [])["total_de_sinais"] == 0

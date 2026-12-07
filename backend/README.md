@@ -1,156 +1,289 @@
-# Vigia EPI | Backend
+# Vigia EPI — Backend
 
-API REST em FastAPI. Análises e ocorrências são modeladas com SQLModel e armazenadas em SQLite. O serviço chama a inferência Python existente com o checkpoint V2.
+API REST do Vigia EPI, construída com FastAPI, SQLModel e SQLite. O backend
+recebe vídeos, executa a análise de ausência de EPIs, armazena ocorrências e
+evidências, reconhece trabalhadores cadastrados e pode enviar notificações por
+e-mail.
 
-## Executar no Windows
+## Tecnologias
 
-Na raiz do repositório, usando o mesmo ambiente virtual da IA:
+- Python 3.11 ou superior;
+- FastAPI e Uvicorn;
+- SQLModel e SQLite;
+- Ultralytics YOLO;
+- InsightFace para biometria facial;
+- PyAV e Pillow para leitura de vídeo e geração de evidências.
 
-```powershell
-& .\ia\.venv\Scripts\python.exe -m pip install -r backend/requirements.txt
-$env:VIGIA_DEVICE = '0'
-& .\ia\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 3001
+## Funcionalidades
+
+- autenticação facial ou por e-mail e senha;
+- sessões Bearer válidas até logout ou revogação administrativa;
+- CRUD de trabalhadores com três a cinco referências faciais;
+- CRUD de vídeos/análises;
+- relacionamento 1:N entre análise e ocorrências;
+- detecção de ausência de óculos, colete, luvas e capacete;
+- associação da ocorrência ao trabalhador reconhecido;
+- geração de imagens de evidência;
+- indicadores consolidados para o dashboard;
+- envio opcional de alertas por e-mail com evidências anexadas;
+- migrações automáticas do banco SQLite.
+
+## Estrutura
+
+```text
+backend/
+├── app/                       API, banco, autenticação e serviços
+├── dados/                     SQLite, vídeos e evidências geradas
+├── ia/
+│   ├── inferencia/            pipeline de análise de vídeo
+│   ├── modelos/               checkpoint V5 unificado
+│   └── treinamento/           scripts de preparação e treino
+├── tests/                     testes automatizados
+├── .env.example               referência das variáveis aceitas
+└── requirements*.txt          dependências
 ```
 
-Para ativar reconhecimento facial na demonstração, instale também:
+`backend/dados/` é criado automaticamente e não deve ser enviado ao Git.
+
+## Instalação no Windows
+
+Execute na raiz do repositório:
 
 ```powershell
-& .\ia\.venv\Scripts\python.exe -m pip install -r backend/requirements-biometria.txt
+python -m venv ia/.venv
+& .\ia\.venv\Scripts\python.exe -m pip install --upgrade pip
+& .\ia\.venv\Scripts\python.exe -m pip install `
+  -r backend/requirements-biometria.txt `
+  -r backend/ia/requirements.txt
+```
+
+Confirme que o PyTorch reconhece a RTX 4050:
+
+```powershell
+& .\ia\.venv\Scripts\python.exe -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU')"
+```
+
+Se o primeiro valor for `False`, a aplicação funciona com CPU, mas a análise de
+vídeo será consideravelmente mais lenta.
+
+## Chave biométrica
+
+A chave Fernet protege os vetores faciais armazenados no SQLite. Gere-a uma única
+vez:
+
+```powershell
 & .\ia\.venv\Scripts\python.exe -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-$env:VIGIA_BIOMETRIA_CHAVE = 'cole-aqui-a-chave-gerada'
 ```
 
-Gere a chave apenas uma vez e guarde-a fora do Git. Use exatamente a mesma chave
-nos próximos inícios do servidor; se ela for perdida, os embeddings armazenados
-não poderão ser recuperados. As fotos enviadas não são gravadas.
-
-Abra `http://127.0.0.1:3001/docs` para acessar o Swagger e `/api/saude` para verificar a API. Use `VIGIA_DEVICE=cpu` quando estiver sem CUDA. O padrão é CPU. Execute uma instância do servidor por diretório de dados.
-
-O backend usa `ia/.venv/Scripts/python.exe` quando disponível no Windows e `ia/.venv/bin/python` no Linux. Os padrões para script e pesos são `backend/ia/inferencia/analisar_video.py` e `backend/ia/modelos/vigia_epi_v2_best.pt`. Sobrescreva com `VIGIA_PYTHON`, `VIGIA_SCRIPT` e `VIGIA_PESOS` se necessário. O diretório `backend/dados` contém o SQLite e os vídeos. Para frontend em outra origem, configure `VIGIA_ORIGEM`, por exemplo `http://localhost:5173`.
-
-## Fluxo da API
+Antes de iniciar o backend, configure a chave e a GPU no mesmo PowerShell:
 
 ```powershell
-curl.exe --data-binary "@C:/videos/exemplo.mp4" -H "Content-Type: video/mp4" "http://127.0.0.1:3001/api/analises?arquivo=exemplo.mp4&setor=Producao&local=Linha%201"
+$env:VIGIA_BIOMETRIA_CHAVE = 'COLE_A_CHAVE_GERADA_AQUI'
+$env:VIGIA_DEVICE = '0'
 ```
 
-Envie o arquivo como corpo binário e passe `arquivo`, `setor`, `local` e, se disponível, `gravado_em` (AAAA-MM-DD) na query. O limite é de 150 MiB. Os tipos aceitos são MP4, MOV e WebM. A API retorna 202 e o endereço de consulta em `Location`. Há uma inferência por vez, com até oito vídeos ativos incluindo envios simultâneos.
+Use sempre a mesma chave. Se ela for perdida ou alterada, os embeddings já
+cadastrados não poderão ser decifrados. As fotografias originais do cadastro e
+do login não são armazenadas.
+
+> O projeto usa as variáveis do processo. O arquivo `.env` não é carregado
+> automaticamente. Configure as variáveis no PowerShell antes de executar o
+> servidor ou utilize um gerenciador de ambiente de sua preferência.
+
+## Executar
+
+Na raiz do repositório:
+
+```powershell
+& .\ia\.venv\Scripts\python.exe -m uvicorn app.main:app `
+  --app-dir backend `
+  --host 127.0.0.1 `
+  --port 3001
+```
+
+Endereços locais:
+
+- API: <http://127.0.0.1:3001>
+- Swagger: <http://127.0.0.1:3001/docs>
+- verificação de saúde: <http://127.0.0.1:3001/api/saude>
+
+O backend também publica `frontend/dist/` quando o frontend já foi compilado.
+
+## Primeiro acesso
+
+1. Inicie o backend com `VIGIA_BIOMETRIA_CHAVE` configurada.
+2. Inicie o frontend.
+3. Na primeira abertura, informe nome, e-mail e uma senha de pelo menos oito
+   caracteres.
+4. Esse cadastro torna-se o primeiro administrador.
+5. Os próximos usuários são cadastrados por um administrador na tela **Unidade
+   de Gerência**.
+
+O administrador pode definir o papel, gerar uma senha, autorizar a entrada no
+painel e cadastrar as três referências faciais. Revogar o acesso ou desativar o
+cadastro encerra imediatamente as sessões da pessoa.
+
+## Modelos de IA ativos
+
+| Modelo | Finalidade |
+|---|---|
+| `vigia_epi_v5_best.pt` | pessoa, EPIs presentes e as quatro ausências monitoradas |
+
+A V5 unifica `sem_oculos`, `sem_colete`, `sem_luva` e `sem_capacete`. Uma
+classe só é consolidada quando persiste em pelo menos dois quadros da mesma
+janela de dez segundos. O modelo permanece carregado em memória entre
+análises para reduzir o tempo dos vídeos seguintes.
+
+Os resultados são adequados à demonstração acadêmica e não constituem garantia
+de desempenho em ambientes, câmeras ou EPIs diferentes dos utilizados na
+calibração.
+
+## Variáveis de ambiente
+
+| Variável | Padrão | Finalidade |
+|---|---|---|
+| `VIGIA_DEVICE` | `cpu` | `0` usa a primeira GPU CUDA |
+| `VIGIA_DADOS` | `backend/dados` | banco, vídeos e evidências |
+| `VIGIA_ORIGEM` | vazio | origem liberada pelo CORS |
+| `VIGIA_PESOS` | checkpoint V5 | modelo unificado |
+| `VIGIA_PESOS_AUXILIAR` | vazio | compatibilidade opcional com modelos antigos |
+| `VIGIA_BIOMETRIA_CHAVE` | vazio | ativa e protege a biometria |
+| `VIGIA_FACE_LIMIAR` | `0.48` | limiar facial do login |
+| `VIGIA_FACE_VIDEO_LIMIAR` | `0.42` | limiar facial em vídeos |
+| `VIGIA_FACE_MARGEM` | `0.05` | diferença mínima entre candidatos |
+| `MAILER_HOST` | vazio | ativa o envio SMTP |
+| `MAILER_PORT` | `465` | porta SMTP SSL |
+| `MAILER_FROM` | — | remetente dos alertas |
+| `MAILER_USER` | vazio | usuário SMTP opcional |
+| `MAILER_PASSWORD` | vazio | senha SMTP opcional |
+
+Consulte [.env.example](.env.example) para a lista completa.
+
+## Principais rotas
+
+Todas as rotas operacionais exigem `Authorization: Bearer TOKEN`. As rotas do
+CRUD de trabalhadores exigem papel de administrador.
 
 | Método | Rota | Uso |
 |---|---|---|
-| GET | `/api/saude` | Confirma que a API está acessível |
-| POST | `/api/analises` | Envia e enfileira um vídeo |
-| GET | `/api/analises` | Lista as análises |
-| GET | `/api/analises/:id` | Consulta estado e metadados |
-| PATCH | `/api/analises/:id` | Atualiza nome, setor, local e data da gravação |
-| DELETE | `/api/analises/:id` | Exclui análise concluída/falha, ocorrências e vídeo |
-| GET | `/api/analises/:id/arquivo` | Recupera o vídeo originalmente enviado |
-| GET | `/api/analises/:id/relatorio` | Retorna o relatório concluído. Use `baixar=1` para exportar JSON |
-| GET | `/api/ocorrencias` | Lista sinalizações por classe e janela |
-| GET | `/api/ocorrencias/:id` | Consulta uma sinalização e os metadados do vídeo |
-| PATCH | `/api/ocorrencias/:id` | Atualiza `status` e `observacao`. Falsos positivos exigem motivo |
-| GET | `/api/indicadores` | Agrupa sinais por classe, setor e dia |
-| POST | `/api/trabalhadores` | Cadastra trabalhador com 3–5 fotos consentidas |
-| GET | `/api/trabalhadores` | Lista trabalhadores sem expor embeddings |
-| PATCH | `/api/trabalhadores/:id` | Atualiza nome, e-mail ou estado ativo |
-| DELETE | `/api/trabalhadores/:id` | Exclui cadastro e desvincula a biometria histórica |
-| POST | `/api/autenticacao/facial` | Reconhece uma foto atual e abre sessão persistente até revogação |
-| GET | `/api/autenticacao/eu` | Consulta o trabalhador da sessão Bearer |
-| POST | `/api/autenticacao/sair` | Revoga a sessão atual |
+| GET | `/api/saude` | confirma que o serviço está disponível |
+| GET | `/api/autenticacao/configuracao` | informa se o primeiro acesso foi criado |
+| POST | `/api/autenticacao/configuracao-inicial` | cria o primeiro administrador |
+| POST | `/api/autenticacao/senha` | login com e-mail e senha |
+| POST | `/api/autenticacao/facial` | login com uma imagem atual |
+| GET | `/api/autenticacao/eu` | consulta a sessão atual |
+| POST | `/api/autenticacao/sair` | revoga a sessão atual |
+| POST/GET | `/api/trabalhadores` | cadastra ou lista pessoas |
+| GET/PATCH/DELETE | `/api/trabalhadores/{id}` | consulta, altera ou exclui uma pessoa |
+| PUT | `/api/trabalhadores/{id}/fotos` | substitui referências faciais |
+| POST/GET | `/api/analises` | envia ou lista vídeos |
+| GET/PATCH/DELETE | `/api/analises/{id}` | consulta, edita ou exclui uma análise |
+| GET | `/api/analises/{id}/arquivo` | baixa o vídeo original |
+| GET | `/api/analises/{id}/relatorio` | consulta o relatório da IA |
+| GET | `/api/ocorrencias` | lista e filtra ocorrências |
+| GET/PATCH | `/api/ocorrencias/{id}` | consulta ou revisa uma ocorrência |
+| GET | `/api/ocorrencias/{id}/evidencia` | recupera a imagem marcada |
+| GET | `/api/indicadores` | retorna os dados do dashboard |
 
-As listagens aceitam `pagina`, `limite`, `inicio`, `fim` e `setor`. A listagem de ocorrências também aceita `classe`, `status` e `analise_id`. Indicadores aceitam `inicio`, `fim` e `setor`. O dia usa a data da gravação quando informada ou a data UTC de envio. Falsos positivos ficam fora dos indicadores.
+O Swagger contém o contrato completo, os filtros e os modelos de resposta.
 
-Os dois CRUDs exigidos são `trabalhadores` e `analises`. Uma análise possui várias
-ocorrências por meio da chave estrangeira `ocorrencias.analise_id`. Uma análise
-pendente ou em processamento retorna `409` ao ser excluída; aguarde sua conclusão.
+## Envio de vídeos
+
+São aceitos MP4, MKV, MOV, AVI e WebM, com limite padrão de 150 MiB. O corpo da
+requisição é o próprio arquivo binário; nome da ocorrência, nome do arquivo,
+setor e local são enviados na query.
+
+```powershell
+curl.exe --data-binary "@C:/videos/exemplo.mp4" `
+  -H "Authorization: Bearer SEU_TOKEN" `
+  -H "Content-Type: video/mp4" `
+  "http://127.0.0.1:3001/api/analises?nome=Porta%20do%20Laboratorio&arquivo=exemplo.mp4&setor=Laboratorio&local=Entrada"
+```
+
+A API responde `202 Accepted` e processa uma análise por vez. Análises
+interrompidas por reinício retornam automaticamente à fila.
 
 ## Cadastro facial
 
-Abra o Swagger em `http://127.0.0.1:3001/docs`, escolha
-`POST /api/trabalhadores`, clique em **Try it out** e preencha nome, e-mail,
-consentimento `true` e de três a cinco fotos. Cada foto deve conter exatamente
-um rosto nítido e ter até 8 MiB. Prefira uma foto frontal e duas levemente
-laterais, com e sem os óculos usados no laboratório.
-
-Também é possível enviar pelo PowerShell:
+Cada pessoa deve fornecer de três a cinco arquivos JPEG, PNG ou WebP, com até
+8 MiB por imagem. Recomenda-se uma foto frontal e duas levemente laterais, todas
+com boa iluminação e apenas um rosto.
 
 ```powershell
 curl.exe -X POST "http://127.0.0.1:3001/api/trabalhadores" `
-  -F "nome=Ana Silva" -F "email=ana@example.com" -F "consentimento=true" `
+  -H "Authorization: Bearer SEU_TOKEN" `
+  -F "nome=Ana Silva" `
+  -F "email=ana@example.com" `
+  -F "consentimento=true" `
+  -F "acesso_sistema=true" `
+  -F "papel=trabalhador" `
+  -F "senha=SenhaTemporaria123" `
   -F "fotos=@C:/rostos/ana-frente.jpg" `
   -F "fotos=@C:/rostos/ana-esquerda.jpg" `
   -F "fotos=@C:/rostos/ana-direita.jpg"
 ```
 
-O backend extrai os embeddings, verifica se as fotos parecem ser da mesma
-pessoa, cifra os vetores no SQLite e descarta os arquivos recebidos. Durante a
-análise, uma identidade só é aceita quando supera o limiar e a margem em relação
-à segunda pessoa mais parecida. Alertas reconhecidos geram um e-mail individual
-ao trabalhador, sem anexo facial, além do fluxo existente para o setor.
+No `curl`, cada fotografia precisa ser enviada em um campo `fotos=@arquivo`.
+Enviar apenas o caminho como texto resulta em erro `422`.
 
-Para permitir que um trabalhador entre na aplicação, atualize-o com
-`PATCH /api/trabalhadores/{id}` e `{"acesso_sistema": true}`. O login recebe
-uma única foto atual no campo multipart `foto`. Somente cadastros ativos e com
-acesso autorizado participam da comparação. A resposta contém um token opaco;
-envie-o como `Authorization: Bearer TOKEN` em `/api/autenticacao/eu` e
-`/api/autenticacao/sair`. A foto de login não é armazenada.
+## Notificações por e-mail
 
-`GET /api/trabalhadores` aceita os filtros opcionais `ativo` e
-`acesso_sistema`. Assim, a tela de acessos usa
-`GET /api/trabalhadores?acesso_sistema=true`. Alterar `ativo` ou
-`acesso_sistema` para `false` revoga imediatamente todas as sessões abertas
-daquela pessoa, preservando suas referências para identificação nos vídeos.
+1. Copie `backend/emails_setores.exemplo.txt` para
+   `backend/emails_setores.txt`.
+2. Cadastre uma linha por setor:
 
-Na configuração atual, a inferência considera apenas `sem_oculos` e
-`sem_colete`; máscara e luva estão desativadas. Os modelos pré-treinados do
-InsightFace são destinados a pesquisa não comercial. Verifique a licença antes
-de qualquer uso fora da apresentação acadêmica.
+```text
+Laboratório = sst@empresa.example, supervisao@empresa.example
+```
 
-O InsightFace usa ONNX Runtime em CPU por padrão, deixando a GPU para o YOLO.
-Caso queira executar também o reconhecimento facial na GPU, substitua o pacote
-`onnxruntime` por `onnxruntime-gpu` e confirme que
-`onnxruntime.get_available_providers()` contém `CUDAExecutionProvider`.
+3. Configure o SMTP antes de iniciar a API:
 
-Cada sinal corresponde a um EPI em uma janela de 10 segundos. O relatório inclui instante, caixa e confiança. Em caso de reinício, análises interrompidas voltam à fila. Esta versão foi desenhada para acesso local.
+```powershell
+$env:MAILER_HOST = 'smtp.example.com'
+$env:MAILER_PORT = '465'
+$env:MAILER_FROM = 'vigia@example.com'
+$env:MAILER_USER = 'vigia@example.com'
+$env:MAILER_PASSWORD = 'SENHA_DO_SMTP'
+```
 
-## Alertas por e-mail
+Quando há ocorrências, o setor recebe um resumo e o trabalhador reconhecido
+recebe um aviso individual. As evidências dos EPIs ausentes são anexadas. Falhas
+de e-mail não apagam o relatório nem as ocorrências.
 
-Copie `backend/emails_setores.exemplo.txt` para `backend/emails_setores.txt` e troque os endereços de exemplo. Use UTF-8 e uma linha por setor, no formato `Produção = sst@empresa.example, supervisao@empresa.example`. O setor é o que foi escolhido no upload. A correspondência ignora acentos, maiúsculas e espaços extras. O arquivo fica fora do Git e é lido na hora da notificação. Para usar outro caminho, defina `VIGIA_EMAIL_SETORES`.
+## Persistência e privacidade
 
-Configure as variáveis `MAILER_HOST`, `MAILER_PORT` (padrão 465, TLS implícito) e `MAILER_FROM`. Caso o servidor SMTP exija autenticação, forneça `MAILER_USER` e `MAILER_PASSWORD` no ambiente do servidor. Os endereços e as credenciais são diferentes: o TXT indica quem recebe e as variáveis configuram quem envia. Sem `MAILER_HOST`, a análise funciona com o envio desativado.
+- banco: `backend/dados/vigia.sqlite`;
+- vídeos: `backend/dados/videos/`;
+- evidências: `backend/dados/evidencias/`;
+- embeddings faciais: cifrados no SQLite;
+- fotos de cadastro e login: processadas em memória e descartadas;
+- exclusão de análise: remove vídeo, relatório, evidências e registros
+  relacionados.
 
-Após uma análise com suspeitas, a API agenda um e-mail por vídeo, com os dados da gravação e um JPEG marcado para a sinalização de maior confiança de cada EPI ausente. Cada quadro vem do instante informado pelo YOLO. Vídeo sem sinalizações não agenda alerta. Setor sem endereço fica com estado `sem_destinatario`.
-
-Consulte `GET /api/analises/{id}/notificacao` pelo Swagger. O estado `enviada` significa que o servidor SMTP aceitou a mensagem. `parcial` indica destinatários recusados, `falhou` indica erro ao preparar a mensagem, e `incerto` indica tentativa SMTP sem confirmação. O serviço preserva o relatório da IA se o e-mail falhar. Uma tentativa sem confirmação fica registrada para revisão, evitando o reenvio automático de uma mensagem que pode ter sido aceita pelo servidor.
-
-## Migrações e contrato da API
-
-As revisões de SQLite em `app/migracoes.py` são aplicadas na inicialização. A versão fica em `PRAGMA user_version`. O avanço da revisão e o DDL usam a mesma transação. Bancos anteriores compatíveis preservam as tabelas e os registros.
-
-As listagens declaram `pagina`, `limite`, `total` e `itens` no OpenAPI. Os indicadores declaram os agrupamentos por dia, setor, classe e estado da análise. Campos desconhecidos na revisão retornam 422.
-
-O arquivo `.env.example` documenta as variáveis aceitas. Defina-as no ambiente do servidor, por exemplo com `$env:VIGIA_DEVICE = '0'` no PowerShell.
-
-## Autenticação e autorização
-
-Na primeira execução, `POST /api/autenticacao/configuracao-inicial` cria o primeiro
-administrador e devolve uma sessão Bearer. Depois disso, use
-`POST /api/autenticacao/facial` ou `POST /api/autenticacao/senha` para entrar.
-
-Análises, ocorrências e indicadores exigem uma sessão ativa. O CRUD de
-trabalhadores e a concessão de acesso exigem o papel `administrador`. Os papéis
-disponíveis são `administrador`, `operador` e `trabalhador`.
-
-As referências podem ser substituídas por
-`PUT /api/trabalhadores/{id}/fotos`, enviando de três a cinco campos `fotos`.
-Revogar `acesso_sistema` ou desativar o cadastro revoga as sessões abertas.
+Faça backup de `backend/dados/` e da chave biométrica em local seguro se quiser
+preservar os cadastros entre computadores.
 
 ## Testes
 
 ```powershell
 & .\ia\.venv\Scripts\python.exe -m pip install -r backend/requirements-dev.txt
 Push-Location backend
-try { & ..\ia\.venv\Scripts\python.exe -m pytest } finally { Pop-Location }
+try {
+  & ..\ia\.venv\Scripts\python.exe -m pytest -q
+} finally {
+  Pop-Location
+}
 ```
 
-Os testes exercitam upload, limite do arquivo, fila, relatório, filtros, revisão e recuperação após reinício usando inferência controlada em um banco temporário.
+## Problemas comuns
+
+- **Biometria indisponível ou erro 500:** confirme que
+  `VIGIA_BIOMETRIA_CHAVE` está configurada no mesmo terminal do Uvicorn.
+- **CUDA não utilizada:** execute a verificação do PyTorch e use
+  `$env:VIGIA_DEVICE = '0'`.
+- **Porta 3001 ocupada:** encerre a instância anterior ou escolha outra porta e
+  ajuste o proxy do frontend.
+- **Sessão expirada:** entre novamente; revogação de acesso ou desativação do
+  cadastro invalida as sessões imediatamente.
+- **Primeiro vídeo mais lento:** os modelos são pré-carregados em segundo plano;
+  aguarde alguns segundos após iniciar a API antes da demonstração.

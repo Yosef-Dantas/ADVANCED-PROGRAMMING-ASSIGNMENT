@@ -24,7 +24,10 @@ def servicos(request):
     cofre = request.app.state.cofre_biometrico
     reconhecedor = request.app.state.reconhecedor
     if cofre is None or reconhecedor is None:
-        raise HTTPException(503, "Biometria desativada. Configure VIGIA_BIOMETRIA_CHAVE.")
+        raise HTTPException(
+            503,
+            "A biometria está indisponível porque a chave de proteção não foi configurada.",
+        )
     return cofre, reconhecedor
 
 
@@ -100,15 +103,15 @@ async def entrar(
 ):
     tipo = (foto.content_type or "").split(";")[0].casefold()
     if tipo not in TIPOS:
-        raise HTTPException(415, "Use uma foto JPEG, PNG ou WebP.")
+        raise HTTPException(415, "Formato de imagem inválido. Formatos aceitos: JPEG, PNG e WebP.")
     try:
         conteudo = await foto.read(LIMITE_FOTO + 1)
     finally:
         await foto.close()
     if not conteudo:
-        raise HTTPException(400, "A foto está vazia.")
+        raise HTTPException(400, "O arquivo de imagem está vazio.")
     if len(conteudo) > LIMITE_FOTO:
-        raise HTTPException(413, "A foto excede 8 MiB.")
+        raise HTTPException(413, "A imagem excede o limite de 8 MiB.")
 
     cofre, reconhecedor = servicos(request)
     try:
@@ -123,7 +126,7 @@ async def entrar(
     config = request.app.state.config.biometria
     resultado = identificar(vetor, galeria, config.limiar, config.margem)
     if resultado is None:
-        raise HTTPException(401, "Rosto não reconhecido ou resultado ambíguo.")
+        raise HTTPException(401, "A identidade facial não foi confirmada. Ajuste a posição e a iluminação.")
     trabalhador = next(item for item in trabalhadores if item.id == resultado["id"])
 
     token, expira_em = criar_sessao(db, trabalhador)

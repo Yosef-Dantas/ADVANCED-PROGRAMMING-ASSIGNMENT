@@ -25,6 +25,7 @@ class ClasseAusencia(str, Enum):
     oculos = "sem_oculos"
     colete = "sem_colete"
     luva = "sem_luva"
+    capacete = "sem_capacete"
 
 
 class PapelAcesso(str, Enum):
@@ -63,6 +64,7 @@ class Analise(SQLModel, table=True):
     __table_args__ = (Index("fila", "status", "criado_em"),)
 
     id: str = Field(primary_key=True)
+    nome: str = ""
     arquivo: str
     extensao: str
     setor: str
@@ -98,6 +100,7 @@ class Ocorrencia(SQLModel, table=True):
     trabalhador_email: str | None = None
     similaridade_facial: float | None = None
     numero: int | None = None
+    evidencia: str | None = None
     analise: Analise | None = Relationship(back_populates="ocorrencias")
 
 
@@ -118,6 +121,7 @@ class NotificacaoPublica(BaseModel):
 
 class AnalisePublica(BaseModel):
     id: str
+    nome: str
     arquivo: str
     setor: str
     local: str
@@ -200,11 +204,13 @@ class OcorrenciaPublica(BaseModel):
     revisado_em: str | None
     setor: str
     local: str
+    nome_analise: str
     arquivo: str
     gravado_em: str | None
     gravado_hora: str | None = None
     numero: int | None = None
     notificado: bool = False
+    evidencia_url: str | None = None
     trabalhador_id: str | None
     trabalhador_nome: str | None
     similaridade_facial: float | None
@@ -241,6 +247,7 @@ class TrabalhadorAtualizacao(BaseModel):
 
 class AnaliseAtualizacao(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    nome: str | None = SchemaField(default=None, min_length=2, max_length=150)
     arquivo: str | None = SchemaField(default=None, min_length=1, max_length=255)
     setor: str | None = SchemaField(default=None, min_length=2, max_length=100)
     local: str | None = SchemaField(default=None, min_length=2, max_length=150)
@@ -306,7 +313,7 @@ class TotalPorEstado(BaseModel):
 
 
 class IndicadoresPublicos(BaseModel):
-    unidade_de_contagem: Literal["sinal_por_classe_por_janela"]
+    unidade_de_contagem: Literal["sinal_por_classe_por_janela", "analise_por_classe"]
     total_de_sinais: int
     por_classe: list[TotalPorChave]
     por_setor: list[TotalPorChave]

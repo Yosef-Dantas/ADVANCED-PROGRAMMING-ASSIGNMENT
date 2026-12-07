@@ -45,21 +45,21 @@ def publico(item, cofre):
 
 def token_bearer(authorization: Annotated[str | None, Header()] = None):
     if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(401, "Sessão não informada.", headers={"WWW-Authenticate": "Bearer"})
+        raise HTTPException(401, "A sessão de acesso não foi informada.", headers={"WWW-Authenticate": "Bearer"})
     token = authorization[7:].strip()
     if not token:
-        raise HTTPException(401, "Sessão inválida.", headers={"WWW-Authenticate": "Bearer"})
+        raise HTTPException(401, "A sessão de acesso é inválida.", headers={"WWW-Authenticate": "Bearer"})
     return token
 
 
 def sessao_ativa(db, token):
     sessao = db.get(SessaoAcesso, hash_token(token))
     if sessao is None or sessao.revogada or sessao.expira_em <= agora():
-        raise HTTPException(401, "Sessão inválida ou expirada.",
+        raise HTTPException(401, "A sessão expirou. Autentique-se novamente.",
                             headers={"WWW-Authenticate": "Bearer"})
     trabalhador = db.get(Trabalhador, sessao.trabalhador_id)
     if trabalhador is None or not trabalhador.ativo or not trabalhador.acesso_sistema:
-        raise HTTPException(403, "Acesso ao sistema não autorizado.")
+        raise HTTPException(403, "O acesso deste usuário foi revogado ou está inativo.")
     return sessao, trabalhador
 
 
@@ -69,7 +69,7 @@ def usuario_ativo(db: DB, token: Annotated[str, Depends(token_bearer)]):
 
 def administrador(usuario: Annotated[Trabalhador, Depends(usuario_ativo)]):
     if usuario.papel != PapelAcesso.administrador.value:
-        raise HTTPException(403, "Esta operação exige perfil de administrador.")
+        raise HTTPException(403, "Esta operação requer perfil de administrador.")
     return usuario
 
 

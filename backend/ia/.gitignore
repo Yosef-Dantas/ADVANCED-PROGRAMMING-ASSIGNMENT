@@ -4,4 +4,4 @@
 **/__pycache__/
 *.onnx
 /modelos/*
-!/modelos/vigia_epi_v2_best.pt
+!/modelos/vigia_epi_v5_best.pt

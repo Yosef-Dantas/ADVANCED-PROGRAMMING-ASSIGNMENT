@@ -1,0 +1,19 @@
+services:
+  vigia-epi:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: vigia-epi:latest
+    ports:
+      - "3001:3001"
+    env_file:
+      - path: backend/.env
+        required: false
+    environment:
+      VIGIA_DEVICE: cpu
+    volumes:
+      - vigia_dados:/app/backend/dados
+    restart: unless-stopped
+
+volumes:
+  vigia_dados:
